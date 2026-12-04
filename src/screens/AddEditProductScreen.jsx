@@ -9,8 +9,22 @@ import {
   KeyboardAvoidingView,
   Platform,
   ActivityIndicator,
+  Image,
+  Alert,
+  PermissionsAndroid,
 } from 'react-native';
-import { ArrowLeft, QrCode, Package, Tag } from 'lucide-react-native';
+import RNFS from 'react-native-fs';
+import { launchCamera, launchImageLibrary } from 'react-native-image-picker';
+import {
+  ArrowLeft,
+  QrCode,
+  Package,
+  Tag,
+  AlertCircle,
+  ImagePlus,
+  Camera,
+  Trash2,
+} from 'lucide-react-native';
 import { colors, spacing, radii, typography, shadows } from '../theme';
 import { Card, Input, Button } from '../components/common';
 import { productService } from '../services/productService';
@@ -37,7 +51,11 @@ export const AddEditProductScreen = ({ route, navigation }) => {
   const params = route?.params || {};
   const { productId, initialProduct = null, initialBarcode = '', returnToBilling = false } = params;
 
-  const editingId = productId || initialProduct?.id || null;
+  const [loadedExistingProduct, setLoadedExistingProduct] = useState(null);
+  const [matchedExisting, setMatchedExisting] = useState(null);
+  const [allowDuplicateNameSave, setAllowDuplicateNameSave] = useState(false);
+
+  const editingId = productId || initialProduct?.id || loadedExistingProduct?.id || null;
   const isEditing = Boolean(editingId);
 
   const [barcode, setBarcode] = useState('');
@@ -51,6 +69,7 @@ export const AddEditProductScreen = ({ route, navigation }) => {
   const [stockQuantity, setStockQuantity] = useState('10');
   const [taxPercentage, setTaxPercentage] = useState(0);
   const [description, setDescription] = useState('');
+  const [imageUri, setImageUri] = useState('');
 
   const [categories, setCategories] = useState(DEFAULT_CATEGORIES);
   const [initializing, setInitializing] = useState(Boolean(productId && !initialProduct));
@@ -58,6 +77,7 @@ export const AddEditProductScreen = ({ route, navigation }) => {
   const [error, setError] = useState('');
   const [lookupStatus, setLookupStatus] = useState(null);
   const [scannerVisible, setScannerVisible] = useState(false);
+  const scrollRef = useRef(null);
   const nameRef = useRef(name);
   nameRef.current = name;
   const brandRef = useRef(brand);
@@ -85,6 +105,152 @@ export const AddEditProductScreen = ({ route, navigation }) => {
     );
     setTaxPercentage(product.taxPercentage || 0);
     setDescription(product.description || '');
+    setImageUri(product.imageUri || '');
+  };
+
+  const loadExistingIntoForm = existingProduct => {
+    populateFields(existingProduct);
+    if (existingProduct.category) {
+      setCategories(prev =>
+        prev.includes(existingProduct.category) ? prev : [existingProduct.category, ...prev]
+      );
+    }
+    setLoadedExistingProduct(existingProduct);
+    setMatchedExisting(null);
+    setAllowDuplicateNameSave(false);
+    setError('');
+    setLookupStatus({
+      type: 'found',
+      text: tRef.current('addEditProduct.loadedExistingBanner', {
+        name: existingProduct.name,
+      }),
+    });
+    scrollRef.current?.scrollTo({ y: 0, animated: true });
+  };
+
+  const resetToNewProduct = () => {
+    setLoadedExistingProduct(null);
+    setMatchedExisting(null);
+    setAllowDuplicateNameSave(false);
+    setError('');
+    setLookupStatus(null);
+    setBarcode('');
+    setName('');
+    setBrand('');
+    setCategory('Grocery');
+    setUnit('pcs');
+    setMrp('');
+    setSellingPrice('');
+    setPurchasePrice('');
+    setStockQuantity('10');
+    setTaxPercentage(0);
+    setDescription('');
+    setImageUri('');
+  };
+
+  const persistPickedImage = async asset => {
+    const sourceUri = asset?.uri;
+    if (!sourceUri) {
+      return '';
+    }
+    try {
+      const imagesDir = `${RNFS.DocumentDirectoryPath}/product_images`;
+      const dirExists = await RNFS.exists(imagesDir);
+      if (!dirExists) {
+        await RNFS.mkdir(imagesDir);
+      }
+      const extFromName = asset.fileName?.split('.').pop()?.toLowerCase();
+      const extFromMime = asset.type?.split('/').pop()?.toLowerCase();
+      const rawExt = extFromName || extFromMime || 'jpg';
+      const safeExt = /^[a-z0-9]{2,5}$/.test(rawExt) ? rawExt : 'jpg';
+      const destPath = `${imagesDir}/product_${Date.now()}.${safeExt}`;
+      const cleanSource = sourceUri.startsWith('file://')
+        ? sourceUri.replace('file://', '')
+        : sourceUri;
+      await RNFS.copyFile(cleanSource, destPath);
+      return `file://${destPath}`;
+    } catch (copyErr) {
+      console.warn('Could not persist product image copy, using original URI:', copyErr);
+      return sourceUri;
+    }
+  };
+
+  const handleImageResponse = async response => {
+    if (!response || response.didCancel) {
+      return;
+    }
+    if (response.errorCode) {
+      setError(response.errorMessage || t('addEditProduct.imagePickFailed'));
+      return;
+    }
+    const asset = response.assets?.[0];
+    if (!asset?.uri) {
+      return;
+    }
+    const savedUri = await persistPickedImage(asset);
+    if (savedUri) {
+      setImageUri(savedUri);
+    }
+  };
+
+  const handlePickFromGallery = async () => {
+    try {
+      const response = await launchImageLibrary({
+        mediaType: 'photo',
+        quality: 0.8,
+        maxWidth: 1024,
+        maxHeight: 1024,
+        selectionLimit: 1,
+      });
+      await handleImageResponse(response);
+    } catch (err) {
+      setError(err.message || t('addEditProduct.imagePickFailed'));
+    }
+  };
+
+  const handleTakePhoto = async () => {
+    try {
+      if (Platform.OS === 'android') {
+        const granted = await PermissionsAndroid.request(
+          PermissionsAndroid.PERMISSIONS.CAMERA
+        );
+        if (granted !== PermissionsAndroid.RESULTS.GRANTED) {
+          setError(t('addEditProduct.cameraPermissionDenied'));
+          return;
+        }
+      }
+      const response = await launchCamera({
+        mediaType: 'photo',
+        quality: 0.8,
+        maxWidth: 1024,
+        maxHeight: 1024,
+        saveToPhotos: false,
+      });
+      await handleImageResponse(response);
+    } catch (err) {
+      setError(err.message || t('addEditProduct.imagePickFailed'));
+    }
+  };
+
+  const handleSelectImageSource = () => {
+    Alert.alert(
+      t('addEditProduct.chooseImageSourceTitle'),
+      t('addEditProduct.chooseImageSourceMsg'),
+      [
+        {
+          text: t('addEditProduct.chooseFromGallery'),
+          onPress: handlePickFromGallery,
+        },
+        {
+          text: t('addEditProduct.takePhoto'),
+          onPress: handleTakePhoto,
+        },
+        {
+          text: t('common.cancel'),
+          style: 'cancel',
+        },
+      ]
+    );
   };
 
   const runOnlineBarcodeLookup = async rawCode => {
@@ -141,6 +307,10 @@ export const AddEditProductScreen = ({ route, navigation }) => {
         console.error('Failed to load categories:', err);
       }
 
+      setLoadedExistingProduct(null);
+      setMatchedExisting(null);
+      setAllowDuplicateNameSave(false);
+
       if (initialProduct) {
         if (active) {
           populateFields(initialProduct);
@@ -189,8 +359,17 @@ export const AddEditProductScreen = ({ route, navigation }) => {
         setStockQuantity('10');
         setTaxPercentage(0);
         setDescription('');
+        setImageUri('');
         setInitializing(false);
         if (initialBarcode && initialBarcode.trim()) {
+          const existing = await productService.getProductByBarcode(initialBarcode);
+          if (!active) {
+            return;
+          }
+          if (existing) {
+            loadExistingIntoForm(existing);
+            return;
+          }
           nameRef.current = '';
           brandRef.current = '';
           descRef.current = '';
@@ -204,6 +383,36 @@ export const AddEditProductScreen = ({ route, navigation }) => {
       active = false;
     };
   }, [productId, initialProduct, initialBarcode]);
+
+  useEffect(() => {
+    if (isEditing || initializing) {
+      setMatchedExisting(null);
+      return;
+    }
+
+    const trimmedBarcode = barcode.trim();
+    const trimmedName = name.trim();
+    if (!trimmedBarcode && !trimmedName) {
+      setMatchedExisting(null);
+      return;
+    }
+
+    let active = true;
+    const timer = setTimeout(async () => {
+      const match = await productService.findExistingProduct({
+        barcode: trimmedBarcode,
+        name: allowDuplicateNameSave ? '' : trimmedName,
+      });
+      if (active) {
+        setMatchedExisting(match);
+      }
+    }, 250);
+
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
+  }, [barcode, name, isEditing, initializing, allowDuplicateNameSave]);
 
   const handleSave = async () => {
     try {
@@ -239,6 +448,27 @@ export const AddEditProductScreen = ({ route, navigation }) => {
 
       setLoading(true);
 
+      if (!isEditing) {
+        const existingMatch = await productService.findExistingProduct({
+          barcode: barcode.trim(),
+          name: allowDuplicateNameSave ? '' : name.trim(),
+        });
+        if (existingMatch) {
+          setMatchedExisting(existingMatch);
+          setError(
+            existingMatch.matchedBy === 'barcode'
+              ? t('addEditProduct.alreadyExistsByBarcode', {
+                  code: existingMatch.product.barcode || barcode.trim(),
+                })
+              : t('addEditProduct.alreadyExistsByName', {
+                  name: existingMatch.product.name,
+                })
+          );
+          scrollRef.current?.scrollTo({ y: 0, animated: true });
+          return;
+        }
+      }
+
       const productPayload = {
         barcode: barcode.trim(),
         name: name.trim(),
@@ -251,6 +481,7 @@ export const AddEditProductScreen = ({ route, navigation }) => {
         stockQuantity: parsedStock,
         taxPercentage: Number(taxPercentage) || 0,
         description: description.trim(),
+        imageUri: imageUri.trim(),
       };
 
       let savedProduct;
@@ -313,12 +544,135 @@ export const AddEditProductScreen = ({ route, navigation }) => {
             </View>
           ) : (
             <ScrollView
+              ref={scrollRef}
               style={styles.scroll}
               contentContainerStyle={styles.scrollContent}
               keyboardShouldPersistTaps="handled"
               showsVerticalScrollIndicator={false}
             >
               {error ? <Text style={styles.errorBanner}>{error}</Text> : null}
+
+              {!isEditing && matchedExisting?.product ? (
+                <View style={styles.existingCard}>
+                  <View style={styles.existingHeader}>
+                    <AlertCircle size={18} color="#92400E" />
+                    <Text style={styles.existingTitle}>
+                      {t('addEditProduct.alreadyExistsTitle')}
+                    </Text>
+                  </View>
+                  <Text style={styles.existingSubtitle}>
+                    {matchedExisting.matchedBy === 'barcode'
+                      ? t('addEditProduct.alreadyExistsByBarcode', {
+                          code: matchedExisting.product.barcode || barcode.trim(),
+                        })
+                      : t('addEditProduct.alreadyExistsByName', {
+                          name: matchedExisting.product.name,
+                        })}
+                  </Text>
+
+                  <View style={styles.existingDetailsBox}>
+                    <View style={styles.existingTopRow}>
+                      {matchedExisting.product.imageUri ? (
+                        <Image
+                          source={{ uri: matchedExisting.product.imageUri }}
+                          style={styles.existingThumb}
+                          resizeMode="cover"
+                        />
+                      ) : null}
+                      <View style={styles.flex}>
+                        <Text style={styles.existingProductName}>
+                          {matchedExisting.product.name}
+                        </Text>
+                        {matchedExisting.product.brand ? (
+                          <Text style={styles.existingMetaText}>
+                            {t('addEditProduct.existingBrand')}: {matchedExisting.product.brand}
+                          </Text>
+                        ) : null}
+                        {matchedExisting.product.barcode ? (
+                          <Text style={styles.existingMetaText}>
+                            {t('addEditProduct.existingBarcode')}: {matchedExisting.product.barcode}
+                          </Text>
+                        ) : null}
+                        <Text style={styles.existingMetaText}>
+                          {t('addEditProduct.existingCategory')}:{' '}
+                          {translateCategory(matchedExisting.product.category || 'General')}
+                        </Text>
+                      </View>
+                    </View>
+
+                    <View style={styles.existingStatsRow}>
+                      <View style={styles.existingStatItem}>
+                        <Text style={styles.existingStatLabel}>
+                          {t('addEditProduct.existingSellingPrice')}
+                        </Text>
+                        <Text style={styles.existingStatValue}>
+                          ₹{Number(matchedExisting.product.sellingPrice || 0).toFixed(2)} /{' '}
+                          {translateUnit(matchedExisting.product.unit || 'pcs')}
+                        </Text>
+                      </View>
+                      <View style={styles.existingStatItem}>
+                        <Text style={styles.existingStatLabel}>{t('common.mrp')}</Text>
+                        <Text style={styles.existingStatValue}>
+                          ₹{Number(matchedExisting.product.mrp || 0).toFixed(2)}
+                        </Text>
+                      </View>
+                    </View>
+
+                    <View style={styles.existingStatsRow}>
+                      <View style={styles.existingStatItem}>
+                        <Text style={styles.existingStatLabel}>
+                          {t('addEditProduct.existingPurchasePrice')}
+                        </Text>
+                        <Text style={styles.existingStatValue}>
+                          ₹{Number(matchedExisting.product.purchasePrice || 0).toFixed(2)}
+                        </Text>
+                      </View>
+                      <View style={styles.existingStatItem}>
+                        <Text style={styles.existingStatLabel}>
+                          {t('addEditProduct.existingStock')}
+                        </Text>
+                        <Text style={styles.existingStatValue}>
+                          {matchedExisting.product.stockQuantity ?? 0}{' '}
+                          {translateUnit(matchedExisting.product.unit || 'pcs')}
+                        </Text>
+                      </View>
+                    </View>
+
+                    <Text style={styles.existingMetaText}>
+                      {t('addEditProduct.existingTax')}:{' '}
+                      {matchedExisting.product.taxPercentage || 0}%
+                    </Text>
+                    {matchedExisting.product.description ? (
+                      <Text style={styles.existingDescText}>
+                        {matchedExisting.product.description}
+                      </Text>
+                    ) : null}
+                  </View>
+
+                  <View style={styles.existingActionsRow}>
+                    <Button
+                      title={t('addEditProduct.editExistingBtn')}
+                      onPress={() => loadExistingIntoForm(matchedExisting.product)}
+                      variant="primary"
+                      size="sm"
+                      style={styles.existingActionBtn}
+                    />
+                    {matchedExisting.matchedBy === 'name' ? (
+                      <Button
+                        title={t('addEditProduct.saveAsNewBtn')}
+                        onPress={() => {
+                          setAllowDuplicateNameSave(true);
+                          setMatchedExisting(null);
+                          setError('');
+                        }}
+                        variant="outline"
+                        size="sm"
+                        style={styles.existingActionBtnSecondary}
+                      />
+                    ) : null}
+                  </View>
+                </View>
+              ) : null}
 
               {lookupStatus ? (
                 <View
@@ -342,6 +696,16 @@ export const AddEditProductScreen = ({ route, navigation }) => {
                   >
                     {lookupStatus.text}
                   </Text>
+                  {loadedExistingProduct ? (
+                    <TouchableOpacity
+                      onPress={resetToNewProduct}
+                      style={styles.resetNewBtn}
+                    >
+                      <Text style={styles.resetNewBtnText}>
+                        {t('addEditProduct.addDifferentBtn')}
+                      </Text>
+                    </TouchableOpacity>
+                  ) : null}
                 </View>
               ) : null}
 
@@ -351,6 +715,53 @@ export const AddEditProductScreen = ({ route, navigation }) => {
                   <Package size={18} color={colors.primary} />
                   <Text style={styles.sectionTitle}>{t('addEditProduct.productDetails')}</Text>
                 </View>
+
+                <Text style={styles.fieldLabel}>{t('addEditProduct.productImageLabel')}</Text>
+                {imageUri ? (
+                  <View style={styles.imagePreviewCard}>
+                    <Image
+                      source={{ uri: imageUri }}
+                      style={styles.imagePreview}
+                      resizeMode="cover"
+                    />
+                    <View style={styles.imageActionsCol}>
+                      <TouchableOpacity
+                        onPress={handleSelectImageSource}
+                        style={styles.imageActionBtn}
+                      >
+                        <Camera size={16} color={colors.primary} />
+                        <Text style={styles.imageActionText}>
+                          {t('addEditProduct.changeImage')}
+                        </Text>
+                      </TouchableOpacity>
+                      <TouchableOpacity
+                        onPress={() => setImageUri('')}
+                        style={[styles.imageActionBtn, styles.imageRemoveBtn]}
+                      >
+                        <Trash2 size={16} color={colors.danger} />
+                        <Text style={styles.imageRemoveText}>
+                          {t('addEditProduct.removeImage')}
+                        </Text>
+                      </TouchableOpacity>
+                    </View>
+                  </View>
+                ) : (
+                  <TouchableOpacity
+                    onPress={handleSelectImageSource}
+                    style={styles.imageUploadBox}
+                    activeOpacity={0.75}
+                  >
+                    <View style={styles.imageUploadIconWrap}>
+                      <ImagePlus size={24} color={colors.primary} />
+                    </View>
+                    <Text style={styles.imageUploadTitle}>
+                      {t('addEditProduct.uploadImageTitle')}
+                    </Text>
+                    <Text style={styles.imageUploadHint}>
+                      {t('addEditProduct.uploadImageHint')}
+                    </Text>
+                  </TouchableOpacity>
+                )}
 
                 <Input
                   label={t('addEditProduct.barcodeOptional')}
@@ -372,7 +783,12 @@ export const AddEditProductScreen = ({ route, navigation }) => {
                 <Input
                   label={t('addEditProduct.productNameLabel')}
                   value={name}
-                  onChangeText={setName}
+                  onChangeText={val => {
+                    setName(val);
+                    if (allowDuplicateNameSave) {
+                      setAllowDuplicateNameSave(false);
+                    }
+                  }}
                   placeholder={t('addEditProduct.productNamePlaceholder')}
                 />
 
@@ -524,9 +940,23 @@ export const AddEditProductScreen = ({ route, navigation }) => {
       <ScannerModal
         visible={scannerVisible}
         onClose={() => setScannerVisible(false)}
-        onBarcodeScanned={code => {
-          setBarcode(code);
+        onBarcodeScanned={async code => {
           setScannerVisible(false);
+          if (!isEditing) {
+            const existing = await productService.getProductByBarcode(code);
+            if (existing) {
+              if (!nameRef.current.trim() && !sellingPrice.trim()) {
+                loadExistingIntoForm(existing);
+              } else {
+                setBarcode(code);
+                setLookupStatus(null);
+                setMatchedExisting({ product: existing, matchedBy: 'barcode' });
+                scrollRef.current?.scrollTo({ y: 0, animated: true });
+              }
+              return;
+            }
+          }
+          setBarcode(code);
           if (!isEditing && !nameRef.current.trim()) {
             runOnlineBarcodeLookup(code);
           }
@@ -629,6 +1059,187 @@ const styles = StyleSheet.create({
   },
   lookupBannerTextFound: {
     color: colors.primaryHover,
+  },
+  resetNewBtn: {
+    marginLeft: spacing.sm,
+    paddingHorizontal: spacing.sm,
+    paddingVertical: 4,
+    borderRadius: radii.sm,
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: colors.primaryBorder,
+  },
+  resetNewBtnText: {
+    ...typography.captionBold,
+    color: colors.primary,
+    fontSize: 11,
+  },
+  existingCard: {
+    backgroundColor: colors.warningLight,
+    borderWidth: 1,
+    borderColor: colors.warning,
+    borderRadius: radii.md,
+    padding: spacing.md,
+    marginBottom: spacing.md,
+  },
+  existingHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginBottom: 4,
+  },
+  existingTitle: {
+    ...typography.bodyBold,
+    color: '#92400E',
+    marginLeft: spacing.xs,
+  },
+  existingSubtitle: {
+    ...typography.caption,
+    color: '#78350F',
+    marginBottom: spacing.sm,
+  },
+  existingDetailsBox: {
+    backgroundColor: colors.surface,
+    borderRadius: radii.sm,
+    padding: spacing.md,
+    borderWidth: 1,
+    borderColor: '#FDE68A',
+    marginBottom: spacing.sm,
+  },
+  existingProductName: {
+    ...typography.bodyBold,
+    color: colors.text,
+    fontSize: 15,
+    marginBottom: 4,
+  },
+  existingMetaText: {
+    ...typography.caption,
+    color: colors.textSecondary,
+    marginTop: 2,
+  },
+  existingStatsRow: {
+    flexDirection: 'row',
+    marginTop: spacing.sm,
+  },
+  existingStatItem: {
+    flex: 1,
+  },
+  existingStatLabel: {
+    ...typography.caption,
+    color: colors.textMuted,
+    fontSize: 11,
+  },
+  existingStatValue: {
+    ...typography.captionBold,
+    color: colors.text,
+    marginTop: 1,
+  },
+  existingDescText: {
+    ...typography.caption,
+    color: colors.textSecondary,
+    marginTop: spacing.xs,
+    fontStyle: 'italic',
+  },
+  existingActionsRow: {
+    flexDirection: 'row',
+    gap: spacing.sm,
+  },
+  existingActionBtn: {
+    flex: 1,
+  },
+  existingActionBtnSecondary: {
+    flex: 1,
+    backgroundColor: colors.surface,
+  },
+  existingTopRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  existingThumb: {
+    width: 56,
+    height: 56,
+    borderRadius: radii.sm,
+    marginRight: spacing.md,
+    backgroundColor: colors.surfaceMuted,
+  },
+  imageUploadBox: {
+    borderWidth: 1.5,
+    borderStyle: 'dashed',
+    borderColor: colors.primaryBorder,
+    backgroundColor: colors.primarySubtle,
+    borderRadius: radii.md,
+    paddingVertical: spacing.lg,
+    paddingHorizontal: spacing.md,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: spacing.md,
+  },
+  imageUploadIconWrap: {
+    width: 44,
+    height: 44,
+    borderRadius: radii.full,
+    backgroundColor: colors.surface,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: spacing.xs,
+    borderWidth: 1,
+    borderColor: colors.primaryBorder,
+  },
+  imageUploadTitle: {
+    ...typography.bodyBold,
+    color: colors.primaryHover,
+    fontSize: 14,
+  },
+  imageUploadHint: {
+    ...typography.caption,
+    color: colors.textSecondary,
+    marginTop: 2,
+    textAlign: 'center',
+  },
+  imagePreviewCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: colors.surfaceMuted,
+    borderRadius: radii.md,
+    padding: spacing.sm,
+    borderWidth: 1,
+    borderColor: colors.border,
+    marginBottom: spacing.md,
+  },
+  imagePreview: {
+    width: 84,
+    height: 84,
+    borderRadius: radii.sm,
+    backgroundColor: colors.surface,
+  },
+  imageActionsCol: {
+    flex: 1,
+    marginLeft: spacing.md,
+    gap: spacing.xs,
+  },
+  imageActionBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: colors.primarySubtle,
+    borderWidth: 1,
+    borderColor: colors.primaryBorder,
+    borderRadius: radii.sm,
+    paddingVertical: spacing.xs,
+    paddingHorizontal: spacing.sm,
+  },
+  imageActionText: {
+    ...typography.captionBold,
+    color: colors.primary,
+    marginLeft: 6,
+  },
+  imageRemoveBtn: {
+    backgroundColor: colors.dangerLight,
+    borderColor: '#FECACA',
+  },
+  imageRemoveText: {
+    ...typography.captionBold,
+    color: colors.danger,
+    marginLeft: 6,
   },
   sectionCard: {
     padding: spacing.lg,

@@ -15,6 +15,7 @@ export default class Product extends Model {
   @field('stock_quantity') stockQuantity;
   @field('tax_percentage') taxPercentage;
   @text('description') description;
+  @text('image_uri') imageUri;
   @readonly @date('created_at') createdAt;
   @readonly @date('updated_at') updatedAt;
 }

@@ -33,7 +33,9 @@
 		<true/>
 	</dict>
 	<key>NSCameraUsageDescription</key>
-	<string>Smart Biller uses your camera to scan product barcodes.</string>
+	<string>Smart Biller uses your camera to scan product barcodes and take product photos.</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>Smart Biller accesses your photo library to upload product images.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
 	<string></string>
 	<key>UILaunchStoryboardName</key>

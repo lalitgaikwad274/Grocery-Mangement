@@ -7,6 +7,7 @@ import {
   TouchableOpacity,
   SafeAreaView,
   Alert,
+  Image,
 } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
 import {
@@ -119,6 +120,13 @@ export const ProductsScreen = ({ route, navigation }) => {
     return (
       <Card style={styles.productCard}>
         <View style={styles.cardHeaderRow}>
+          {item.imageUri ? (
+            <Image
+              source={{ uri: item.imageUri }}
+              style={styles.productThumb}
+              resizeMode="cover"
+            />
+          ) : null}
           <View style={{ flex: 1, marginRight: spacing.sm }}>
             <Text style={styles.productName}>{item.name}</Text>
             <View style={styles.tagsRow}>
@@ -403,6 +411,13 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     alignItems: 'flex-start',
     marginBottom: spacing.sm,
+  },
+  productThumb: {
+    width: 48,
+    height: 48,
+    borderRadius: radii.sm,
+    marginRight: spacing.sm,
+    backgroundColor: colors.surfaceMuted,
   },
   productName: {
     ...typography.bodyBold,

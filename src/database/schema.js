@@ -1,7 +1,7 @@
 import { appSchema, tableSchema } from '@nozbe/watermelondb';
 
 export const schema = appSchema({
-  version: 1,
+  version: 2,
   tables: [
     tableSchema({
       name: 'products',
@@ -17,6 +17,7 @@ export const schema = appSchema({
         { name: 'stock_quantity', type: 'number' },
         { name: 'tax_percentage', type: 'number' },
         { name: 'description', type: 'string', isOptional: true },
+        { name: 'image_uri', type: 'string', isOptional: true },
         { name: 'created_at', type: 'number' },
         { name: 'updated_at', type: 'number' },
       ],

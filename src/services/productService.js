@@ -95,6 +95,33 @@ class ProductService {
     }
   }
 
+  async getProductByName(name) {
+    const cleanName = (name || '').trim().toLowerCase();
+    if (!cleanName) return null;
+    try {
+      const products = await this.getAllProducts();
+      const matched = products.find(
+        p => (p.name || '').trim().toLowerCase() === cleanName
+      );
+      return matched || null;
+    } catch (error) {
+      console.error(`Error finding product by name ${name}:`, error);
+      return null;
+    }
+  }
+
+  async findExistingProduct({ barcode = '', name = '' } = {}) {
+    const byBarcode = await this.getProductByBarcode(barcode);
+    if (byBarcode) {
+      return { product: byBarcode, matchedBy: 'barcode' };
+    }
+    const byName = await this.getProductByName(name);
+    if (byName) {
+      return { product: byName, matchedBy: 'name' };
+    }
+    return null;
+  }
+
   async isBarcodeTaken(barcode, excludeId = null) {
     const cleanBarcode = sanitizeBarcode(barcode);
     if (!cleanBarcode) return false;
@@ -120,6 +147,7 @@ class ProductService {
       stockQuantity = 0,
       taxPercentage = 0,
       description = '',
+      imageUri = '',
     } = data;
 
     if (!name || !name.trim()) {
@@ -148,6 +176,7 @@ class ProductService {
         product.stockQuantity = Number(stockQuantity) || 0;
         product.taxPercentage = Number(taxPercentage) || 0;
         product.description = (description || '').trim();
+        product.imageUri = (imageUri || '').trim();
       });
     });
 
@@ -172,6 +201,7 @@ class ProductService {
       stockQuantity,
       taxPercentage,
       description,
+      imageUri,
     } = data;
 
     const cleanBarcode = barcode !== undefined ? sanitizeBarcode(barcode) : undefined;
@@ -195,6 +225,7 @@ class ProductService {
         if (stockQuantity !== undefined) p.stockQuantity = Number(stockQuantity) || 0;
         if (taxPercentage !== undefined) p.taxPercentage = Number(taxPercentage) || 0;
         if (description !== undefined) p.description = description ? description.trim() : '';
+        if (imageUri !== undefined) p.imageUri = imageUri ? imageUri.trim() : '';
       });
     });
 
