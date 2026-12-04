@@ -1,6 +1,6 @@
 workflows:
-  ios-unsigned:
-    name: iOS Unsigned Build (SmartBiller)
+  ios-real-device:
+    name: iOS Real Device Unsigned IPA (SmartBiller)
     max_build_duration: 120
     instance_type: mac_mini_m2
     environment:
@@ -22,7 +22,7 @@ workflows:
         script: |
           cd ios
           pod install || pod install --repo-update
-      - name: Build unsigned iOS archive
+      - name: Build unsigned iOS real-device archive (arm64)
         script: |
           xcodebuild \
             -workspace "$XCODE_WORKSPACE" \
@@ -31,22 +31,33 @@ workflows:
             -sdk iphoneos \
             -destination "generic/platform=iOS" \
             -archivePath "$CM_BUILD_DIR/build/SmartBiller.xcarchive" \
+            ARCHS=arm64 \
+            ONLY_ACTIVE_ARCH=NO \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_STYLE=Manual \
             CODE_SIGN_IDENTITY="" \
+            "CODE_SIGN_IDENTITY[sdk=iphoneos*]=" \
             DEVELOPMENT_TEAM="" \
+            PROVISIONING_PROFILE_SPECIFIER="" \
             archive
-      - name: Package unsigned IPA
+      - name: Verify and package IPA for real devices
         script: |
           APP_PATH="$CM_BUILD_DIR/build/SmartBiller.xcarchive/Products/Applications/SmartBiller.app"
           if [ ! -d "$APP_PATH" ]; then
             echo "Error: SmartBiller.app not found at $APP_PATH"
             exit 1
           fi
+          if [ ! -f "$APP_PATH/main.jsbundle" ]; then
+            echo "Error: main.jsbundle missing inside $APP_PATH"
+            exit 1
+          fi
+          lipo -info "$APP_PATH/SmartBiller"
+          rm -rf "$APP_PATH/_CodeSignature"
           mkdir -p "$CM_BUILD_DIR/build/ipa/Payload"
           cp -R "$APP_PATH" "$CM_BUILD_DIR/build/ipa/Payload/"
           cd "$CM_BUILD_DIR/build/ipa"
-          zip -r -y "$CM_BUILD_DIR/build/SmartBiller-unsigned.ipa" Payload
+          zip -r -y "$CM_BUILD_DIR/build/SmartBiller-real-device-unsigned.ipa" Payload
     artifacts:
-      - build/SmartBiller-unsigned.ipa
+      - build/SmartBiller-real-device-unsigned.ipa
       - $HOME/Library/Developer/Xcode/DerivedData/**/Build/**/*.dSYM
