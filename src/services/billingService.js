@@ -1,7 +1,10 @@
+import { DeviceEventEmitter } from 'react-native';
 import { database } from '../database';
 import { Q } from '@nozbe/watermelondb';
 import { settingsService } from './settingsService';
 import { convertQuantity } from '../utils/units';
+
+export const BILLS_CHANGED_EVENT = 'BILLS_CHANGED';
 
 // Money utility: calculations in paise (cents) to eliminate floating-point rounding errors
 export const toPaise = (rupees) => {
@@ -149,7 +152,14 @@ class BillingService {
   }
 
   // Save bill atomically inside database transaction
-  async createBill({ customer = {}, items = [], billDiscount = 0, paymentMethod = 'cash', notes = '' }) {
+  async createBill({
+    customer = {},
+    items = [],
+    billDiscount = 0,
+    paymentMethod = 'cash',
+    paymentStatus = 'paid',
+    notes = '',
+  }) {
     if (!Array.isArray(items) || items.length === 0) {
       throw new Error('Cannot create an empty bill. Add items first.');
     }
@@ -189,7 +199,7 @@ class BillingService {
         bill.taxTotal = summary.taxTotal;
         bill.finalAmount = summary.finalAmount;
         bill.paymentMethod = paymentMethod || 'cash';
-        bill.paymentStatus = 'paid';
+        bill.paymentStatus = paymentStatus === 'pending' ? 'pending' : 'paid';
         bill.notes = (notes || '').trim();
       });
 
@@ -261,6 +271,7 @@ class BillingService {
       }
     });
 
+    DeviceEventEmitter.emit(BILLS_CHANGED_EVENT);
     return createdBill;
   }
 
@@ -447,7 +458,38 @@ class BillingService {
       await database.batch(...batchOps);
     });
 
+    DeviceEventEmitter.emit(BILLS_CHANGED_EVENT);
     return true;
+  }
+
+  // Update bill payment status between 'paid' and 'pending' (unpaid)
+  async updatePaymentStatus(billId, nextStatus) {
+    if (nextStatus !== 'paid' && nextStatus !== 'pending') {
+      throw new Error('Payment status must be either paid or pending.');
+    }
+
+    let updatedBill = null;
+
+    await database.write(async () => {
+      const bill = await this.getBillsCollection().find(billId);
+      if (!bill) {
+        throw new Error(`Bill ${billId} not found`);
+      }
+      if (bill.paymentStatus === 'cancelled') {
+        throw new Error('Cannot change payment status of a cancelled bill.');
+      }
+      if (bill.paymentStatus === nextStatus) {
+        updatedBill = bill;
+        return;
+      }
+
+      updatedBill = await bill.update(b => {
+        b.paymentStatus = nextStatus;
+      });
+    });
+
+    DeviceEventEmitter.emit(BILLS_CHANGED_EVENT);
+    return updatedBill;
   }
 
   // Return items: restore sold quantities to inventory and delete bill + bill items
@@ -481,7 +523,38 @@ class BillingService {
       await database.batch(...batchOps);
     });
 
+    DeviceEventEmitter.emit(BILLS_CHANGED_EVENT);
     return true;
+  }
+
+  // Update bill payment status between 'paid' and 'pending' (unpaid)
+  async updatePaymentStatus(billId, nextStatus) {
+    if (nextStatus !== 'paid' && nextStatus !== 'pending') {
+      throw new Error('Payment status must be either paid or pending.');
+    }
+
+    let updatedBill = null;
+
+    await database.write(async () => {
+      const bill = await this.getBillsCollection().find(billId);
+      if (!bill) {
+        throw new Error(`Bill ${billId} not found`);
+      }
+      if (bill.paymentStatus === 'cancelled') {
+        throw new Error('Cannot change payment status of a cancelled bill.');
+      }
+      if (bill.paymentStatus === nextStatus) {
+        updatedBill = bill;
+        return;
+      }
+
+      updatedBill = await bill.update(b => {
+        b.paymentStatus = nextStatus;
+      });
+    });
+
+    DeviceEventEmitter.emit(BILLS_CHANGED_EVENT);
+    return updatedBill;
   }
 
   // Dashboard Statistics
@@ -533,9 +606,10 @@ class BillingService {
       const lowStockProducts = allProducts.filter(p => (p.stockQuantity || 0) <= threshold);
 
       // Recent bills (last 5)
-      const recentBills = await this.getBillsCollection()
+      const fetchedRecentBills = await this.getBillsCollection()
         .query(Q.sortBy('created_at', Q.desc), Q.take(5))
         .fetch();
+      const recentBills = fetchedRecentBills.filter(b => b && b._raw?._status !== 'deleted');
 
       return {
         todaySales,

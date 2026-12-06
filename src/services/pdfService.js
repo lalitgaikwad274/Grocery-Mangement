@@ -245,6 +245,13 @@ class PdfService {
 
     const totalUnits = normalizedItems.reduce((acc, item) => acc + item.qty, 0);
     const isCancelled = safeBill.paymentStatus === 'cancelled';
+    const isPending = safeBill.paymentStatus === 'pending';
+    const statusLabel = isCancelled ? 'CANCELLED' : isPending ? 'UNPAID' : 'PAID';
+    const statusClass = isCancelled
+      ? 'status-cancelled'
+      : isPending
+        ? 'status-pending'
+        : 'status-paid';
     const hasTax = Number(safeBill.taxTotal) > 0 || Boolean(safeShop.gstin);
 
     const itemRowsHtml = normalizedItems
@@ -382,6 +389,10 @@ class PdfService {
             .status-paid {
               background: #D1FAE5;
               color: #065F46;
+            }
+            .status-pending {
+              background: #FEF3C7;
+              color: #92400E;
             }
             .status-cancelled {
               background: #FEE2E2;
@@ -556,8 +567,8 @@ class PdfService {
             </div>
             <div class="badge-row">
               <span class="bill-badge">${hasTax ? 'TAX INVOICE' : 'RETAIL INVOICE'}</span>
-              <span class="status-badge ${isCancelled ? 'status-cancelled' : 'status-paid'}">
-                ${isCancelled ? 'CANCELLED' : 'PAID'}
+              <span class="status-badge ${statusClass}">
+                ${statusLabel}
               </span>
             </div>
           </div>
@@ -600,7 +611,7 @@ class PdfService {
               <div class="info-heading">Amount in Words</div>
               <div style="font-weight: 600; color: #111827;">${escapeHtml(numberToWordsIndian(finalAmount))}</div>
               <div style="margin-top: 6px; font-size: 10px; color: #6B7280;">
-                Payment Status: <strong>${isCancelled ? 'CANCELLED' : 'PAID'}</strong> (${escapeHtml((safeBill.paymentMethod || 'CASH').toUpperCase())})
+                Payment Status: <strong>${statusLabel}</strong> (${escapeHtml((safeBill.paymentMethod || 'CASH').toUpperCase())})
               </div>
             </div>
 

@@ -19,6 +19,7 @@ export const Modal = ({
   children,
   footer,
   maxWidth = 480,
+  hideHeader = false,
 }) => {
   return (
     <RNModal
@@ -39,21 +40,23 @@ export const Modal = ({
 
         <View style={[styles.dialog, { maxWidth }, shadows.modal]}>
           {/* Header */}
-          <View style={styles.header}>
-            <View style={styles.headerTitleContainer}>
-              {title ? <Text style={styles.title}>{title}</Text> : null}
-              {subtitle ? <Text style={styles.subtitle}>{subtitle}</Text> : null}
+          {!hideHeader && (
+            <View style={styles.header}>
+              <View style={styles.headerTitleContainer}>
+                {title ? <Text style={styles.title}>{title}</Text> : null}
+                {subtitle ? <Text style={styles.subtitle}>{subtitle}</Text> : null}
+              </View>
+              {onClose ? (
+                <TouchableOpacity
+                  onPress={onClose}
+                  style={styles.closeButton}
+                  hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+                >
+                  <Text style={styles.closeText}>✕</Text>
+                </TouchableOpacity>
+              ) : null}
             </View>
-            {onClose ? (
-              <TouchableOpacity
-                onPress={onClose}
-                style={styles.closeButton}
-                hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
-              >
-                <Text style={styles.closeText}>✕</Text>
-              </TouchableOpacity>
-            ) : null}
-          </View>
+          )}
 
           {/* Body */}
           <ScrollView

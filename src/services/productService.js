@@ -32,14 +32,12 @@ class ProductService {
       let query = this.getCollection().query(...conditions);
       let products = await query.fetch();
 
-      // Client-side filtering for case-insensitive search and barcode match
+      // Client-side filtering for case-insensitive multi-token search and barcode match
       if (search && search.trim().length > 0) {
-        const queryTerm = search.trim().toLowerCase();
+        const tokens = search.trim().toLowerCase().split(/\s+/).filter(Boolean);
         products = products.filter(p => {
-          const nameMatch = p.name && p.name.toLowerCase().includes(queryTerm);
-          const barcodeMatch = p.barcode && p.barcode.toLowerCase().includes(queryTerm);
-          const brandMatch = p.brand && p.brand.toLowerCase().includes(queryTerm);
-          return nameMatch || barcodeMatch || brandMatch;
+          const haystack = `${p.name || ''} ${p.barcode || ''} ${p.brand || ''} ${p.category || ''}`.toLowerCase();
+          return tokens.every(tok => haystack.includes(tok));
         });
       }
 

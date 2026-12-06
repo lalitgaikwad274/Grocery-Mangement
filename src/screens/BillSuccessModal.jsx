@@ -10,12 +10,13 @@ import {
   CheckCircle,
   Printer,
   Share2,
-  PlusCircle,
   QrCode,
+  Clock,
 } from 'lucide-react-native';
 import { colors, spacing, radii, typography, shadows } from '../theme';
 import { Modal, Button, Badge, Input } from '../components/common';
 import { pdfService } from '../services/pdfService';
+import { billingService } from '../services/billingService';
 import { settingsService } from '../services/settingsService';
 import { isValidUpiId } from '../utils/validation';
 import { useTranslation } from '../i18n';
@@ -25,7 +26,6 @@ export const BillSuccessModal = ({
   bill,
   items,
   onClose,
-  onStartNewBill,
 }) => {
   const { t, translatePaymentMethod } = useTranslation();
   const [shopDetails, setShopDetails] = useState({});
@@ -35,9 +35,14 @@ export const BillSuccessModal = ({
   const [savingUpi, setSavingUpi] = useState(false);
   const [printing, setPrinting] = useState(false);
   const [sharing, setSharing] = useState(false);
+  const [paymentStatus, setPaymentStatus] = useState(bill?.paymentStatus || 'paid');
+  const [updatingStatus, setUpdatingStatus] = useState(false);
+  const confirmedPaidRef = useRef(false);
+  const dismissingRef = useRef(false);
   const isMountedRef = useRef(true);
 
   useEffect(() => {
+    isMountedRef.current = true;
     return () => {
       isMountedRef.current = false;
     };
@@ -74,6 +79,9 @@ export const BillSuccessModal = ({
 
   useEffect(() => {
     if (visible && bill) {
+      confirmedPaidRef.current = false;
+      dismissingRef.current = false;
+      setPaymentStatus(bill.paymentStatus || 'paid');
       loadSettingsAndUpi();
     }
   }, [visible, bill, loadSettingsAndUpi]);
@@ -81,6 +89,64 @@ export const BillSuccessModal = ({
   if (!visible || !bill) {
     return null;
   }
+
+  const isPending = paymentStatus === 'pending';
+  const effectiveBill = {
+    ...bill,
+    paymentStatus,
+  };
+
+  const handleStatusChange = async (nextStatus, closeAfter) => {
+    if (!bill?.id || updatingStatus || dismissingRef.current) {
+      return;
+    }
+    try {
+      setUpdatingStatus(true);
+      confirmedPaidRef.current = nextStatus === 'paid';
+      if (paymentStatus !== nextStatus) {
+        await billingService.updatePaymentStatus(bill.id, nextStatus);
+        if (!isMountedRef.current) return;
+        setPaymentStatus(nextStatus);
+      }
+      if (closeAfter && onClose) {
+        onClose();
+      }
+    } catch (err) {
+      if (isMountedRef.current) {
+        Alert.alert(t('common.error'), err?.message || t('billSuccess.statusUpdateErr'));
+      }
+    } finally {
+      if (isMountedRef.current) {
+        setUpdatingStatus(false);
+      }
+    }
+  };
+
+  const handleDismissModal = async () => {
+    if (dismissingRef.current || updatingStatus) {
+      return;
+    }
+    dismissingRef.current = true;
+    try {
+      if (bill?.id && !confirmedPaidRef.current && paymentStatus !== 'pending') {
+        setUpdatingStatus(true);
+        await billingService.updatePaymentStatus(bill.id, 'pending');
+        if (isMountedRef.current) {
+          setPaymentStatus('pending');
+        }
+      }
+    } catch (err) {
+      console.warn('Failed to mark bill unpaid on dismiss:', err);
+    } finally {
+      if (isMountedRef.current) {
+        setUpdatingStatus(false);
+      }
+      dismissingRef.current = false;
+      if (onClose) {
+        onClose();
+      }
+    }
+  };
 
   const handleSaveUpiId = async () => {
     const trimmedUpi = upiIdInput.trim();
@@ -120,7 +186,7 @@ export const BillSuccessModal = ({
     try {
       setPrinting(true);
       await pdfService.printInvoice({
-        bill,
+        bill: effectiveBill,
         items,
         shopDetails,
         upiUri,
@@ -137,7 +203,7 @@ export const BillSuccessModal = ({
     try {
       setSharing(true);
       const { filePath } = await pdfService.saveInvoicePdfFile({
-        bill,
+        bill: effectiveBill,
         items,
         shopDetails,
         upiUri,
@@ -157,31 +223,52 @@ export const BillSuccessModal = ({
   return (
     <Modal
       visible={visible}
-      onClose={onClose}
-      title={t('billSuccess.title')}
+      onClose={handleDismissModal}
+      title={isPending ? t('billSuccess.unpaidTitle') : t('billSuccess.title')}
       subtitle={t('billSuccess.subtitle')}
       footer={
         <View style={styles.footerRow}>
           <Button
-            title={t('billSuccess.startNewBill')}
-            onPress={onStartNewBill}
+            title={isPending ? t('billSuccess.keepUnpaidCta') : t('billSuccess.markUnpaidCta')}
+            onPress={isPending ? handleDismissModal : () => handleStatusChange('pending', false)}
+            variant="outline"
+            size="md"
+            loading={!isPending && updatingStatus}
+            disabled={updatingStatus || printing || sharing}
+            icon={<Clock size={16} color={isPending ? colors.text : '#B45309'} />}
+            style={[styles.unpaidBtn, !isPending && styles.unpaidBtnAmber]}
+            textStyle={!isPending ? styles.unpaidBtnAmberText : undefined}
+          />
+          <Button
+            title={t('billSuccess.markPaidCta')}
+            onPress={() => handleStatusChange('paid', true)}
             variant="primary"
-            size="lg"
-            icon={<PlusCircle size={20} color={colors.textInverse} />}
-            style={styles.startNewBillBtn}
+            size="md"
+            loading={isPending && updatingStatus}
+            disabled={updatingStatus || printing || sharing}
+            icon={<CheckCircle size={16} color={colors.textInverse} />}
+            style={styles.paidBtn}
           />
         </View>
       }
     >
       <View style={styles.container}>
-        {/* Success Icon */}
-        <View style={styles.successIconCircle}>
-          <CheckCircle size={44} color={colors.primary} />
+        {/* Status Icon */}
+        <View style={[styles.successIconCircle, isPending && styles.unpaidIconCircle]}>
+          {isPending ? (
+            <Clock size={44} color="#D97706" />
+          ) : (
+            <CheckCircle size={44} color={colors.primary} />
+          )}
         </View>
 
         {/* Amount */}
-        <Text style={styles.grandTotalLabel}>{t('billSuccess.totalAmountPaid')}</Text>
-        <Text style={styles.grandTotalValue}>₹{(Number(bill.finalAmount) || 0).toFixed(2)}</Text>
+        <Text style={styles.grandTotalLabel}>
+          {isPending ? t('billSuccess.totalAmountDue') : t('billSuccess.totalAmountPaid')}
+        </Text>
+        <Text style={[styles.grandTotalValue, isPending && styles.grandTotalValuePending]}>
+          ₹{(Number(bill.finalAmount) || 0).toFixed(2)}
+        </Text>
 
         {/* Bill Metadata Card */}
         <View style={styles.metaCard}>
@@ -191,10 +278,19 @@ export const BillSuccessModal = ({
           </View>
           <View style={styles.metaDivider} />
           <View style={styles.metaRow}>
+            <Text style={styles.metaLabel}>{t('billSuccess.paymentStatus')}</Text>
+            <Badge
+              label={isPending ? t('home.statusPending') : t('home.statusPaid')}
+              variant={isPending ? 'warning' : 'success'}
+              size="sm"
+            />
+          </View>
+          <View style={styles.metaDivider} />
+          <View style={styles.metaRow}>
             <Text style={styles.metaLabel}>{t('billSuccess.paymentMode')}</Text>
             <Badge
               label={translatePaymentMethod(bill.paymentMethod || 'cash')}
-              variant="success"
+              variant="primary"
               size="sm"
             />
           </View>
@@ -305,6 +401,10 @@ const styles = StyleSheet.create({
     borderWidth: 1.5,
     borderColor: colors.primaryBorder,
   },
+  unpaidIconCircle: {
+    backgroundColor: '#FEF3C7',
+    borderColor: '#FDE68A',
+  },
   grandTotalLabel: {
     ...typography.captionBold,
     color: colors.textSecondary,
@@ -315,6 +415,9 @@ const styles = StyleSheet.create({
     color: colors.primary,
     fontSize: 32,
     marginVertical: spacing.xs,
+  },
+  grandTotalValuePending: {
+    color: '#D97706',
   },
   metaCard: {
     width: '100%',
@@ -426,8 +529,23 @@ const styles = StyleSheet.create({
   },
   footerRow: {
     width: '100%',
+    flexDirection: 'row',
+    alignItems: 'center',
   },
-  startNewBillBtn: {
-    width: '100%',
+  unpaidBtn: {
+    flex: 1,
+    marginRight: spacing.sm,
+    paddingHorizontal: spacing.sm,
+  },
+  unpaidBtnAmber: {
+    backgroundColor: '#FFFBEB',
+    borderColor: '#FCD34D',
+  },
+  unpaidBtnAmberText: {
+    color: '#B45309',
+  },
+  paidBtn: {
+    flex: 1.15,
+    paddingHorizontal: spacing.sm,
   },
 });

@@ -1,9 +1,11 @@
+import { DeviceEventEmitter } from 'react-native';
 import * as XLSX from 'xlsx';
 import RNFS from 'react-native-fs';
 import Share from 'react-native-share';
 import { database } from '../database';
 import { Q } from '@nozbe/watermelondb';
 import { settingsService } from './settingsService';
+import { BILLS_CHANGED_EVENT } from './billingService';
 import { sanitizeBarcode, getBarcodeVariants } from '../utils/barcode';
 
 const parseFiniteNumber = (val, fallback = 0) => {
@@ -725,6 +727,7 @@ class ExcelService {
         }
       });
 
+      DeviceEventEmitter.emit(BILLS_CHANGED_EVENT);
       return {
         success: true,
         safetyBackupFilename: safetyBackup.filename,

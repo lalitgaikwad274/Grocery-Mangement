@@ -198,16 +198,6 @@ export const PaymentScreen = ({ route, navigation }) => {
     navigation.navigate('MainTabs', { screen: 'Billing' });
   }, [navigation]);
 
-  const handleStartNewBill = useCallback(() => {
-    setSuccessModalVisible(false);
-    setLastCreatedBill(null);
-    setLastCreatedItems([]);
-    navigation.navigate('MainTabs', {
-      screen: 'Billing',
-      params: { startNewBill: Date.now() },
-    });
-  }, [navigation]);
-
   return (
     <SafeAreaView style={styles.safeArea}>
       <View style={styles.container}>
@@ -456,7 +446,6 @@ export const PaymentScreen = ({ route, navigation }) => {
           bill={lastCreatedBill}
           items={lastCreatedItems}
           onClose={handleCloseSuccessModal}
-          onStartNewBill={handleStartNewBill}
         />
       </View>
     </SafeAreaView>

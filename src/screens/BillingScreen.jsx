@@ -28,6 +28,7 @@ import {
   ChevronUp,
   ChevronDown,
   ReceiptText,
+  ReceiptIndianRupee,
   SlidersHorizontal,
   ShoppingCart,
   Package,
@@ -40,7 +41,7 @@ import { useFocusEffect } from '@react-navigation/native';
 import { colors, spacing, radii, typography, shadows, fonts, scaleToPixel } from '../theme';
 import { Button, Input, Card, Modal, RecentTransactionCard } from '../components/common';
 import { productService } from '../services/productService';
-import { billingService } from '../services/billingService';
+import { billingService, BILLS_CHANGED_EVENT } from '../services/billingService';
 import { settingsService } from '../services/settingsService';
 import { pausedBillsService, PAUSED_BILLS_CHANGED_EVENT } from '../services/pausedBillsService';
 import {
@@ -85,7 +86,7 @@ export const BillingScreen = ({ route, navigation }) => {
   const [manualQty, setManualQty] = useState('1');
   const [manualUnit, setManualUnit] = useState('pcs');
   const [manualError, setManualError] = useState('');
-  const [manualSuggestions, setManualSuggestions] = useState([]);
+  const [manualCatalog, setManualCatalog] = useState([]);
   const [selectedManualProduct, setSelectedManualProduct] = useState(null);
 
   // Paused Bills State
@@ -104,6 +105,7 @@ export const BillingScreen = ({ route, navigation }) => {
   const isMountedRef = useRef(true);
 
   useEffect(() => {
+    isMountedRef.current = true;
     return () => {
       isMountedRef.current = false;
       if (searchFocusTimerRef.current) {
@@ -138,12 +140,32 @@ export const BillingScreen = ({ route, navigation }) => {
     try {
       const stats = await billingService.getDashboardStats();
       if (isMountedRef.current) {
-        setRecentBills(Array.isArray(stats?.recentBills) ? stats.recentBills : []);
+        setRecentBills(
+          Array.isArray(stats?.recentBills)
+            ? stats.recentBills.filter(b => b && b._raw?._status !== 'deleted')
+            : []
+        );
       }
     } catch (err) {
       console.warn('Failed to load recent bills:', err);
     }
   }, []);
+
+  const handleRecentBillPress = useCallback(
+    async bill => {
+      if (!bill?.id) return;
+      const details = await billingService.getBillWithItems(bill.id);
+      if (!details?.bill) {
+        if (isMountedRef.current) {
+          setRecentBills(prev => prev.filter(item => item.id !== bill.id));
+        }
+        loadRecentBills();
+        return;
+      }
+      navigation.navigate('BillDetails', { billId: bill.id });
+    },
+    [navigation, loadRecentBills]
+  );
 
   useFocusEffect(
     useCallback(() => {
@@ -151,6 +173,11 @@ export const BillingScreen = ({ route, navigation }) => {
       loadRecentBills();
     }, [loadSettings, loadRecentBills])
   );
+
+  useEffect(() => {
+    const billsSub = DeviceEventEmitter.addListener(BILLS_CHANGED_EVENT, loadRecentBills);
+    return () => billsSub.remove();
+  }, [loadRecentBills]);
 
   useEffect(() => {
     loadSettings();
@@ -206,30 +233,50 @@ export const BillingScreen = ({ route, navigation }) => {
     }
   }, [searchQuery]);
 
-  // Manual Product Name catalog autocomplete
+  // Load catalog snapshot when Manual Item modal opens for instant 0ms autocomplete
   useEffect(() => {
-    const query = manualName.trim();
-    if (!query || (selectedManualProduct && selectedManualProduct.name === manualName)) {
-      setManualSuggestions([]);
-      return;
+    if (!showManualForm) {
+      return undefined;
     }
-
     let active = true;
-    const timer = setTimeout(async () => {
-      try {
-        const results = await productService.getProducts({ search: query });
+    productService
+      .getProducts({ sortBy: 'name' })
+      .then(list => {
         if (active && isMountedRef.current) {
-          setManualSuggestions(results.slice(0, 6));
+          setManualCatalog(Array.isArray(list) ? list : []);
         }
-      } catch (err) {
-        console.warn('Manual autocomplete failed:', err);
-      }
-    }, 150);
+      })
+      .catch(err => {
+        console.warn('Failed to preload catalog for manual modal:', err);
+      });
     return () => {
       active = false;
-      clearTimeout(timer);
     };
-  }, [manualName, selectedManualProduct]);
+  }, [showManualForm]);
+
+  const manualSuggestions = useMemo(() => {
+    const query = manualName.trim().toLowerCase();
+    if (!showManualForm || !query) {
+      return [];
+    }
+    if (selectedManualProduct && selectedManualProduct.name === manualName) {
+      return [];
+    }
+    const tokens = query.split(/\s+/).filter(Boolean);
+    const matches = manualCatalog.filter(p => {
+      const haystack = `${p.name || ''} ${p.barcode || ''} ${p.brand || ''} ${p.category || ''}`.toLowerCase();
+      return tokens.every(tok => haystack.includes(tok));
+    });
+    matches.sort((a, b) => {
+      const aName = (a.name || '').toLowerCase();
+      const bName = (b.name || '').toLowerCase();
+      const aStarts = aName.startsWith(query) ? 0 : 1;
+      const bStarts = bName.startsWith(query) ? 0 : 1;
+      if (aStarts !== bStarts) return aStarts - bStarts;
+      return aName.localeCompare(bName);
+    });
+    return matches.slice(0, 5);
+  }, [showManualForm, manualName, manualCatalog, selectedManualProduct]);
 
   // Cart Calculations
   const billSummary = useMemo(() => {
@@ -335,7 +382,6 @@ export const BillingScreen = ({ route, navigation }) => {
       const intQty = Math.max(1, Math.round(Number(manualQty) || 1));
       setManualQty(String(intQty));
     }
-    setManualSuggestions([]);
     if (manualError) {
       setManualError('');
     }
@@ -393,9 +439,21 @@ export const BillingScreen = ({ route, navigation }) => {
       return;
     }
 
-    const matchedProduct = selectedManualProduct;
+    const matchedProduct =
+      selectedManualProduct ||
+      (manualPrice.trim() === ''
+        ? manualCatalog.find(
+            p =>
+              (p.name || '').trim().toLowerCase() === trimmedName.toLowerCase() ||
+              (p.barcode && p.barcode.trim() === trimmedName)
+          ) || null
+        : null);
     const baseProductUnit = normalizeUnit(matchedProduct?.unit);
-    const resolvedUnit = normalizeUnit(manualUnit) || baseProductUnit || 'pcs';
+    const resolvedUnit = matchedProduct
+      ? selectedManualProduct
+        ? normalizeUnit(manualUnit) || baseProductUnit || 'pcs'
+        : baseProductUnit || normalizeUnit(manualUnit) || 'pcs'
+      : normalizeUnit(manualUnit) || 'pcs';
     const baseProductPrice = matchedProduct
       ? Number(matchedProduct.sellingPrice) || 0
       : Number(manualPrice);
@@ -491,7 +549,6 @@ export const BillingScreen = ({ route, navigation }) => {
     setManualQty('1');
     setManualUnit('pcs');
     setManualError('');
-    setManualSuggestions([]);
     setSelectedManualProduct(null);
     setShowManualForm(false);
   };
@@ -668,7 +725,6 @@ export const BillingScreen = ({ route, navigation }) => {
     setManualQty('1');
     setManualUnit('pcs');
     setManualError('');
-    setManualSuggestions([]);
     setSelectedManualProduct(null);
   }, [billingSettings.defaultPaymentMethod]);
 
@@ -694,9 +750,10 @@ export const BillingScreen = ({ route, navigation }) => {
   useEffect(() => {
     const subscription = DeviceEventEmitter.addListener('BILL_COMPLETED', () => {
       resetBillState();
+      loadRecentBills();
     });
     return () => subscription.remove();
-  }, [resetBillState]);
+  }, [resetBillState, loadRecentBills]);
 
   useEffect(() => {
     if (route?.params?.startNewBill) {
@@ -845,7 +902,11 @@ export const BillingScreen = ({ route, navigation }) => {
   const handleCloseManualModal = useCallback(() => {
     setShowManualForm(false);
     setManualError('');
-    setManualSuggestions([]);
+    setManualName('');
+    setManualPrice('');
+    setManualQty('1');
+    setManualUnit('pcs');
+    setSelectedManualProduct(null);
   }, []);
 
   // Navigate to dedicated payment screen
@@ -868,6 +929,8 @@ export const BillingScreen = ({ route, navigation }) => {
       },
     });
   };
+
+  const visibleRecentBills = recentBills.filter(b => b && b._raw?._status !== 'deleted');
 
   return (
     <SafeAreaView style={styles.safeArea}>
@@ -1003,21 +1066,13 @@ export const BillingScreen = ({ route, navigation }) => {
         {/* Cart Item List */}
         <ScrollView
           style={styles.cartList}
-          contentContainerStyle={[
-            styles.cartListContent,
-            cart.length === 0 && recentBills.length === 0 && styles.emptyCartScrollContent,
-          ]}
+          contentContainerStyle={styles.cartListContent}
           showsVerticalScrollIndicator={false}
           keyboardShouldPersistTaps="handled"
         >
           {cart.length === 0 && (
             <>
-              <Card
-                style={[
-                  styles.startBillCard,
-                  recentBills.length > 0 && styles.startBillCardCompact,
-                ]}
-              >
+              <Card style={[styles.startBillCard, styles.startBillCardCompact]}>
                 <View style={styles.startBillIconCircle}>
                   <ReceiptText size={30} color={colors.primary} />
                   <View style={styles.startBillPlusBadge}>
@@ -1062,10 +1117,10 @@ export const BillingScreen = ({ route, navigation }) => {
                 </View>
               </Card>
 
-              {recentBills.length > 0 && (
-                <View style={styles.recentSection}>
-                  <View style={styles.recentHeaderRow}>
-                    <Text style={styles.recentSectionTitle}>{t('home.recentTransactions')}</Text>
+              <View style={styles.recentSection}>
+                <View style={styles.recentHeaderRow}>
+                  <Text style={styles.recentSectionTitle}>{t('home.recentTransactions')}</Text>
+                  {visibleRecentBills.length > 0 && (
                     <TouchableOpacity
                       style={styles.recentViewAllBtn}
                       onPress={() => navigation.navigate('History')}
@@ -1074,17 +1129,31 @@ export const BillingScreen = ({ route, navigation }) => {
                       <Text style={styles.recentViewAllText}>{t('home.viewAll')}</Text>
                       <ChevronRight size={15} color={colors.primary} />
                     </TouchableOpacity>
-                  </View>
+                  )}
+                </View>
 
-                  {recentBills.slice(0, 5).map(bill => (
+                {visibleRecentBills.length > 0 ? (
+                  visibleRecentBills.slice(0, 5).map(bill => (
                     <RecentTransactionCard
                       key={bill.id}
                       bill={bill}
-                      onPress={() => navigation.navigate('BillDetails', { billId: bill.id })}
+                      onPress={() => handleRecentBillPress(bill)}
                     />
-                  ))}
-                </View>
-              )}
+                  ))
+                ) : (
+                  <Card style={styles.noTransactionsCard}>
+                    <View style={styles.noTransactionsIconCircle}>
+                      <ReceiptIndianRupee size={24} color={colors.primary} />
+                    </View>
+                    <Text style={styles.noTransactionsTitle}>
+                      {t('billing.noTransactionsTitle')}
+                    </Text>
+                    <Text style={styles.noTransactionsDesc}>
+                      {t('billing.noTransactionsDesc')}
+                    </Text>
+                  </Card>
+                )}
+              </View>
             </>
           )}
 
@@ -1324,25 +1393,6 @@ export const BillingScreen = ({ route, navigation }) => {
           )}
         </ScrollView>
 
-        {/* Initial Empty Bottom Bar */}
-        {cart.length === 0 && (
-          <View style={styles.emptyBottomSection}>
-            <View style={[styles.emptyBottomCard, shadows.card]}>
-              <View style={styles.emptyBottomTotalWrap}>
-                <Text style={styles.emptyBottomLabel}>{t('billing.totalPayableLabel')}</Text>
-                <Text style={styles.emptyBottomAmount}>₹0.00</Text>
-              </View>
-
-              <View style={styles.disabledProceedBtn}>
-                <Text style={styles.disabledProceedBtnText} numberOfLines={1}>
-                  {t('billing.proceedToPayment')}
-                </Text>
-                <ArrowRight size={17} color={colors.textSecondary} />
-              </View>
-            </View>
-          </View>
-        )}
-
         {/* Bottom Floating Payable Bar + Expandable Summary */}
         {cart.length > 0 && (
           <View style={styles.bottomSection}>
@@ -1444,39 +1494,38 @@ export const BillingScreen = ({ route, navigation }) => {
 
               {manualSuggestions.length > 0 && (
                 <View style={[styles.manualSuggestionsDropdown, shadows.modal]}>
-                  <ScrollView
-                    nestedScrollEnabled
-                    keyboardShouldPersistTaps="handled"
-                    style={styles.manualSuggestionsScroll}
-                  >
-                    {manualSuggestions.map(item => {
-                      const productUnit = item.unit || 'pcs';
-                      const displayProductUnit = translateUnit(productUnit);
-                      return (
-                        <TouchableOpacity
-                          key={item.id}
-                          style={styles.searchResultRow}
-                          onPress={() => handleSelectManualProduct(item)}
-                        >
-                          <View style={styles.manualSuggestionInfo}>
-                            <Text style={styles.searchResultName} numberOfLines={1}>
-                              {item.name}
-                            </Text>
-                            <Text style={styles.searchResultMeta} numberOfLines={1}>
-                              {item.barcode ? `${item.barcode} • ` : ''}
-                              {translateCategory(item.category)} • {t('common.stock')}: {item.stockQuantity} {displayProductUnit}
-                            </Text>
-                          </View>
-                          <View style={styles.searchResultRight}>
-                            <Text style={styles.searchResultPrice}>
-                              ₹{Number(item.sellingPrice).toFixed(2)}
-                            </Text>
-                            <Text style={styles.searchResultUnit}>/ {displayProductUnit}</Text>
-                          </View>
-                        </TouchableOpacity>
-                      );
-                    })}
-                  </ScrollView>
+                  {manualSuggestions.map((item, idx) => {
+                    const productUnit = item.unit || 'pcs';
+                    const displayProductUnit = translateUnit(productUnit);
+                    const isLast = idx === manualSuggestions.length - 1;
+                    return (
+                      <TouchableOpacity
+                        key={item.id}
+                        style={[
+                          styles.searchResultRow,
+                          isLast && styles.manualSuggestionRowLast,
+                        ]}
+                        onPress={() => handleSelectManualProduct(item)}
+                        activeOpacity={0.75}
+                      >
+                        <View style={styles.manualSuggestionInfo}>
+                          <Text style={styles.searchResultName} numberOfLines={1}>
+                            {item.name}
+                          </Text>
+                          <Text style={styles.searchResultMeta} numberOfLines={1}>
+                            {item.barcode ? `${item.barcode} • ` : ''}
+                            {translateCategory(item.category)} • {t('common.stock')}: {item.stockQuantity} {displayProductUnit}
+                          </Text>
+                        </View>
+                        <View style={styles.searchResultRight}>
+                          <Text style={styles.searchResultPrice}>
+                            ₹{Number(item.sellingPrice).toFixed(2)}
+                          </Text>
+                          <Text style={styles.searchResultUnit}>/ {displayProductUnit}</Text>
+                        </View>
+                      </TouchableOpacity>
+                    );
+                  })}
                 </View>
               )}
             </View>
@@ -1843,6 +1892,38 @@ const styles = StyleSheet.create({
     fontSize: 13,
     marginRight: 2,
   },
+  noTransactionsCard: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: spacing.xl,
+    paddingHorizontal: spacing.lg,
+    borderRadius: radii.xl,
+    borderColor: '#E5EFEA',
+  },
+  noTransactionsIconCircle: {
+    width: 52,
+    height: 52,
+    borderRadius: 26,
+    backgroundColor: colors.primarySubtle,
+    borderWidth: 1,
+    borderColor: colors.primaryBorder,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: spacing.sm + 2,
+  },
+  noTransactionsTitle: {
+    ...typography.bodyBold,
+    color: colors.text,
+    fontSize: 15,
+    textAlign: 'center',
+    marginBottom: 4,
+  },
+  noTransactionsDesc: {
+    ...typography.caption,
+    color: colors.textSecondary,
+    fontSize: 12.5,
+    textAlign: 'center',
+  },
   startBillIconCircle: {
     width: 72,
     height: 72,
@@ -2001,15 +2082,14 @@ const styles = StyleSheet.create({
   manualSuggestionsDropdown: {
     marginTop: -spacing.sm,
     marginBottom: spacing.md,
-    maxHeight: 220,
     backgroundColor: colors.surface,
     borderRadius: radii.md,
     borderWidth: 1,
     borderColor: colors.primaryBorder,
     overflow: 'hidden',
   },
-  manualSuggestionsScroll: {
-    maxHeight: 220,
+  manualSuggestionRowLast: {
+    borderBottomWidth: 0,
   },
   manualSuggestionInfo: {
     flex: 1,

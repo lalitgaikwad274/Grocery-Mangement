@@ -35,6 +35,10 @@ jest.mock('react-native-share', () => ({
 jest.mock('react-native', () => ({
   NativeModules: {},
   Platform: { OS: 'android' },
+  DeviceEventEmitter: {
+    emit: jest.fn(),
+    addListener: jest.fn(() => ({ remove: jest.fn() })),
+  },
 }));
 
 import {
@@ -284,5 +288,40 @@ describe('Product categories', () => {
     expect(cats).toContain('General');
     expect(cats).toContain('Grocery');
     expect(cats).toContain('Dairy');
+  });
+});
+
+describe('Bill payment status updates', () => {
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
+  test('updatePaymentStatus switches paid <-> pending and blocks cancelled bills', async () => {
+    const bill = {
+      id: 'bill-99',
+      paymentStatus: 'paid',
+      update: jest.fn(async fn => {
+        fn(bill);
+        return bill;
+      }),
+    };
+
+    jest.spyOn(billingService, 'getBillsCollection').mockReturnValue({
+      find: jest.fn(async () => bill),
+    });
+
+    await billingService.updatePaymentStatus('bill-99', 'pending');
+    expect(bill.paymentStatus).toBe('pending');
+
+    await billingService.updatePaymentStatus('bill-99', 'paid');
+    expect(bill.paymentStatus).toBe('paid');
+
+    bill.paymentStatus = 'cancelled';
+    await expect(billingService.updatePaymentStatus('bill-99', 'paid')).rejects.toThrow(
+      'Cannot change payment status of a cancelled bill.'
+    );
+    await expect(billingService.updatePaymentStatus('bill-99', 'invalid')).rejects.toThrow(
+      'Payment status must be either paid or pending.'
+    );
   });
 });

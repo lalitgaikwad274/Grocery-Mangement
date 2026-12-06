@@ -15,6 +15,6 @@ class InvoicePrintPackage : ReactPackage {
     }
 
     override fun createViewManagers(reactContext: ReactApplicationContext): List<ViewManager<*, *>> {
-        return listOf(LottieSplashViewManager())
+        return emptyList()
     }
 }

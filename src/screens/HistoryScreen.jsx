@@ -7,6 +7,7 @@ import {
   TouchableOpacity,
   SafeAreaView,
   RefreshControl,
+  DeviceEventEmitter,
 } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
 import {
@@ -19,7 +20,7 @@ import {
 } from 'lucide-react-native';
 import { colors, spacing, radii, typography, shadows } from '../theme';
 import { Card, Input, Button, Badge, EmptyState, HistoryListShimmer } from '../components/common';
-import { billingService } from '../services/billingService';
+import { billingService, BILLS_CHANGED_EVENT } from '../services/billingService';
 import { useTranslation } from '../i18n';
 
 const DATE_FILTERS = [
@@ -28,6 +29,13 @@ const DATE_FILTERS = [
   { id: 'yesterday', key: 'history.filterYesterday' },
   { id: 'this_week', key: 'history.filterThisWeek' },
   { id: 'this_month', key: 'history.filterThisMonth' },
+];
+
+const STATUS_FILTERS = [
+  { id: 'all', key: 'history.statusAll' },
+  { id: 'paid', key: 'history.statusPaid' },
+  { id: 'pending', key: 'history.statusUnpaid' },
+  { id: 'cancelled', key: 'history.statusCancelled' },
 ];
 
 export const HistoryScreen = ({ route, navigation }) => {
@@ -46,6 +54,13 @@ export const HistoryScreen = ({ route, navigation }) => {
       navigation.navigate('BillDetails', { billId });
     }
   }, [route.params?.selectedBillId, navigation]);
+
+  useEffect(() => {
+    if (route.params?.filterStatus) {
+      setStatusFilter(route.params.filterStatus);
+      navigation.setParams({ filterStatus: undefined });
+    }
+  }, [route.params?.filterStatus, navigation]);
 
   const loadBills = useCallback(async () => {
     try {
@@ -69,6 +84,11 @@ export const HistoryScreen = ({ route, navigation }) => {
     }, [loadBills])
   );
 
+  useEffect(() => {
+    const billsSub = DeviceEventEmitter.addListener(BILLS_CHANGED_EVENT, loadBills);
+    return () => billsSub.remove();
+  }, [loadBills]);
+
   const onRefresh = () => {
     setRefreshing(true);
     loadBills();
@@ -80,6 +100,7 @@ export const HistoryScreen = ({ route, navigation }) => {
 
   const renderBillItem = ({ item }) => {
     const isCancelled = item.paymentStatus === 'cancelled';
+    const isPending = item.paymentStatus === 'pending';
     const formattedDate = item.createdAt
       ? new Date(item.createdAt).toLocaleDateString('en-IN', {
           day: '2-digit',
@@ -95,12 +116,25 @@ export const HistoryScreen = ({ route, navigation }) => {
 
     return (
       <Card
-        style={[styles.billCard, isCancelled && styles.billCardCancelled]}
+        style={[
+          styles.billCard,
+          isCancelled && styles.billCardCancelled,
+          isPending && styles.billCardPending,
+        ]}
         onPress={() => navigation.navigate('BillDetails', { billId: item.id })}
       >
         <View style={styles.billCardLeft}>
-          <View style={[styles.billIconCircle, isCancelled && styles.billIconCircleCancelled]}>
-            <ReceiptIndianRupee size={20} color={isCancelled ? colors.danger : colors.primary} />
+          <View
+            style={[
+              styles.billIconCircle,
+              isCancelled && styles.billIconCircleCancelled,
+              isPending && styles.billIconCirclePending,
+            ]}
+          >
+            <ReceiptIndianRupee
+              size={20}
+              color={isCancelled ? colors.danger : isPending ? '#D97706' : colors.primary}
+            />
           </View>
           <View style={{ flex: 1 }}>
             <Text style={styles.billNumberText}>{item.billNumber}</Text>
@@ -112,19 +146,33 @@ export const HistoryScreen = ({ route, navigation }) => {
         </View>
 
         <View style={styles.billCardRight}>
-          <Text style={[styles.billAmountText, isCancelled && styles.billAmountCancelled]}>
-            ₹{Number(item.finalAmount).toFixed(2)}
+          <Text
+            style={[
+              styles.billAmountText,
+              isCancelled && styles.billAmountCancelled,
+              isPending && styles.billAmountPending,
+            ]}
+          >
+            ₹{(Number(item.finalAmount) || 0).toFixed(2)}
           </Text>
           <View style={styles.badgeRow}>
-            <Badge
-              label={
-                isCancelled
-                  ? t('paymentMethods.cancelled')
-                  : translatePaymentMethod(item.paymentMethod || 'cash')
-              }
-              variant={isCancelled ? 'danger' : 'success'}
-              size="sm"
-            />
+            {isPending ? (
+              <Badge
+                label={`${translatePaymentMethod(item.paymentMethod || 'cash')} • ${t('home.statusPending')}`}
+                variant="warning"
+                size="sm"
+              />
+            ) : (
+              <Badge
+                label={
+                  isCancelled
+                    ? t('paymentMethods.cancelled')
+                    : translatePaymentMethod(item.paymentMethod || 'cash')
+                }
+                variant={isCancelled ? 'danger' : 'success'}
+                size="sm"
+              />
+            )}
           </View>
         </View>
       </Card>
@@ -162,6 +210,25 @@ export const HistoryScreen = ({ route, navigation }) => {
                 onPress={() => setDateFilter(item.id)}
               >
                 <Text style={[styles.filterChipText, dateFilter === item.id && styles.filterChipTextActive]}>
+                  {t(item.key)}
+                </Text>
+              </TouchableOpacity>
+            )}
+          />
+
+          {/* Status Filter Tabs */}
+          <FlatList
+            horizontal
+            data={STATUS_FILTERS}
+            keyExtractor={item => item.id}
+            showsHorizontalScrollIndicator={false}
+            style={styles.filtersScroll}
+            renderItem={({ item }) => (
+              <TouchableOpacity
+                style={[styles.filterChip, statusFilter === item.id && styles.filterChipActive]}
+                onPress={() => setStatusFilter(item.id)}
+              >
+                <Text style={[styles.filterChipText, statusFilter === item.id && styles.filterChipTextActive]}>
                   {t(item.key)}
                 </Text>
               </TouchableOpacity>
@@ -314,6 +381,10 @@ const styles = StyleSheet.create({
     opacity: 0.7,
     backgroundColor: '#FFF5F5',
   },
+  billCardPending: {
+    backgroundColor: '#FFFDF5',
+    borderColor: '#FDE68A',
+  },
   billCardLeft: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -331,6 +402,9 @@ const styles = StyleSheet.create({
   },
   billIconCircleCancelled: {
     backgroundColor: '#FEE2E2',
+  },
+  billIconCirclePending: {
+    backgroundColor: '#FEF3C7',
   },
   billNumberText: {
     ...typography.bodyBold,
@@ -354,6 +428,9 @@ const styles = StyleSheet.create({
   billAmountCancelled: {
     color: colors.danger,
     textDecorationLine: 'line-through',
+  },
+  billAmountPending: {
+    color: '#D97706',
   },
   badgeRow: {
     flexDirection: 'row',

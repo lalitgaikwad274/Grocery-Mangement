@@ -8,19 +8,21 @@ import {
   TouchableOpacity,
   SafeAreaView,
   Alert,
+  DeviceEventEmitter,
 } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
 import {
   ScanLine,
   Bell,
-  Plus,
-  BadgePlus,
+  Package,
+  Wallet,
   ReceiptIndianRupee,
   ChevronRight,
   Sparkles,
   CirclePause,
 } from 'lucide-react-native';
-import { colors, spacing, typography, radii, shadows } from '../theme';
+import Svg, { Path } from 'react-native-svg';
+import { colors, spacing, typography, radii, shadows, fonts } from '../theme';
 import {
   Card,
   Button,
@@ -28,7 +30,7 @@ import {
   HomeDashboardShimmer,
   RecentTransactionCard,
 } from '../components/common';
-import { billingService } from '../services/billingService';
+import { billingService, BILLS_CHANGED_EVENT } from '../services/billingService';
 import { productService } from '../services/productService';
 import { settingsService } from '../services/settingsService';
 import { pausedBillsService } from '../services/pausedBillsService';
@@ -92,6 +94,11 @@ export const HomeScreen = ({ navigation }) => {
       loadDashboardData();
     }, [loadDashboardData])
   );
+
+  useEffect(() => {
+    const billsSub = DeviceEventEmitter.addListener(BILLS_CHANGED_EVENT, loadDashboardData);
+    return () => billsSub.remove();
+  }, [loadDashboardData]);
 
   const onRefresh = () => {
     setRefreshing(true);
@@ -179,13 +186,6 @@ export const HomeScreen = ({ navigation }) => {
           <View style={styles.headerActions}>
             <TouchableOpacity
               style={styles.headerIconBtn}
-              onPress={() => navigation.navigate('Billing', { openScanner: true })}
-              activeOpacity={0.8}
-            >
-              <ScanLine size={20} color={colors.primary} />
-            </TouchableOpacity>
-            <TouchableOpacity
-              style={[styles.headerIconBtn, styles.headerBellBtn]}
               onPress={handleBellPress}
               activeOpacity={0.8}
             >
@@ -236,42 +236,83 @@ export const HomeScreen = ({ navigation }) => {
                   ₹{formatRupeeAmount(stats.todayCashSales)}
                 </Text>
               </View>
-            </View>
 
-            <TouchableOpacity
-              style={styles.duePill}
-              onPress={() => navigation.navigate('History')}
-              activeOpacity={0.75}
-            >
-              <Text style={styles.duePillText}>
-                {t('home.dueCount', { count: stats.dueCount })}
-              </Text>
-              <ChevronRight size={13} color="#B45309" />
-            </TouchableOpacity>
+              <View style={styles.breakdownItem}>
+                <View style={[styles.breakdownDot, styles.dotBlue]} />
+                <Text style={styles.breakdownLabel}>{translatePaymentMethod('other')}</Text>
+                <Text style={styles.breakdownValue}>
+                  ₹{formatRupeeAmount(stats.todayOtherSales)}
+                </Text>
+              </View>
+            </View>
           </View>
         </View>
 
-        {/* Primary Action Buttons */}
+        {/* Quick Action Tiles */}
         <View style={styles.actionRow}>
           <TouchableOpacity
-            style={[styles.newBillBtn, shadows.button]}
+            style={[styles.quickTile, styles.quickTilePrimary, shadows.button]}
             onPress={() => navigation.navigate('Billing', { startNewBill: Date.now() })}
             activeOpacity={0.85}
           >
-            <View style={styles.newBillPlusCircle}>
-              <Plus size={18} color={colors.textInverse} strokeWidth={2.5} />
+            <View style={styles.quickTileIconWrap}>
+              <Svg width={22} height={22} viewBox="0 0 24 24" fill="none">
+                <Path
+                  d="M6 3h12v18l-2-1.5L14 21l-2-1.5L10 21l-2-1.5L6 21V3z"
+                  stroke={colors.textInverse}
+                  strokeWidth={2}
+                  strokeLinejoin="round"
+                />
+                <Path
+                  d="M12 8.5v5M9.5 11h5"
+                  stroke={colors.textInverse}
+                  strokeWidth={2}
+                  strokeLinecap="round"
+                />
+              </Svg>
             </View>
-            <Text style={styles.newBillText}>{t('home.newBill')}</Text>
+            <Text style={styles.quickTileTextPrimary} numberOfLines={2}>
+              {t('home.newBill')}
+            </Text>
           </TouchableOpacity>
 
           <TouchableOpacity
-            style={[styles.addProductBtn, shadows.card]}
+            style={[styles.quickTile, styles.quickTileLight, shadows.card]}
+            onPress={() => navigation.navigate('Billing', { openScanner: true })}
+            activeOpacity={0.85}
+          >
+            <View style={styles.quickTileIconWrap}>
+              <ScanLine size={22} color={colors.text} strokeWidth={2} />
+            </View>
+            <Text style={styles.quickTileText} numberOfLines={2}>
+              {t('common.scan')}
+            </Text>
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            style={[styles.quickTile, styles.quickTileLight, shadows.card]}
             onPress={() => navigation.navigate('AddEditProduct')}
             activeOpacity={0.85}
           >
-            <BadgePlus size={20} color={colors.primary} />
-            <Text style={styles.addProductText} numberOfLines={1}>
+            <View style={styles.quickTileIconWrap}>
+              <Package size={22} color={colors.text} strokeWidth={2} />
+            </View>
+            <Text style={styles.quickTileText} numberOfLines={2}>
               {t('home.addProduct')}
+            </Text>
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            style={[styles.quickTile, styles.quickTileLight, styles.quickTileLast, shadows.card]}
+            onPress={() => navigation.navigate('History', { filterStatus: 'pending' })}
+            activeOpacity={0.85}
+          >
+            <View style={styles.quickTileIconWrap}>
+              <Wallet size={22} color={colors.text} strokeWidth={2} />
+              {stats.dueCount > 0 && <View style={styles.dueTileDot} />}
+            </View>
+            <Text style={styles.quickTileText} numberOfLines={2}>
+              {t('home.dueLabel')}
             </Text>
           </TouchableOpacity>
         </View>
@@ -420,26 +461,28 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   brandTitle: {
-    ...typography.captionBold,
+    fontFamily: fonts.extraBold,
     color: colors.primary,
-    fontSize: 11,
-    letterSpacing: 0.6,
+    fontSize: 20,
+    lineHeight: 24,
+    letterSpacing: 0.5,
   },
   brandDot: {
-    ...typography.caption,
+    fontFamily: fonts.medium,
     color: colors.textMuted,
-    fontSize: 12,
+    fontSize: 13,
   },
   storeName: {
-    ...typography.caption,
-    color: colors.textSecondary,
-    fontSize: 12,
+    fontFamily: fonts.semiBold,
+    color: colors.text,
+    fontSize: 13,
     flexShrink: 1,
   },
   greeting: {
-    ...typography.h2,
-    color: colors.text,
-    fontSize: 20,
+    fontFamily: fonts.medium,
+    color: colors.textSecondary,
+    fontSize: 13,
+    lineHeight: 17,
     marginTop: 1,
   },
   headerActions: {
@@ -455,9 +498,6 @@ const styles = StyleSheet.create({
     borderColor: '#E8ECEA',
     alignItems: 'center',
     justifyContent: 'center',
-  },
-  headerBellBtn: {
-    marginLeft: spacing.sm,
   },
   bellDot: {
     position: 'absolute',
@@ -545,11 +585,13 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     flex: 1,
     flexWrap: 'wrap',
+    justifyContent: 'space-between'
   },
   breakdownItem: {
     flexDirection: 'row',
     alignItems: 'center',
-    marginRight: spacing.lg,
+    marginRight: spacing.md + 2,
+    marginVertical: 2,
   },
   breakdownDot: {
     width: 7,
@@ -563,6 +605,9 @@ const styles = StyleSheet.create({
   dotDark: {
     backgroundColor: '#1F2937',
   },
+  dotBlue: {
+    backgroundColor: '#2563EB',
+  },
   breakdownLabel: {
     ...typography.caption,
     color: colors.textSecondary,
@@ -574,69 +619,62 @@ const styles = StyleSheet.create({
     color: colors.text,
     fontSize: 13,
   },
-  duePill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: '#FEF7E6',
-    borderWidth: 1,
-    borderColor: '#FDE6B0',
-    paddingHorizontal: spacing.sm + 2,
-    paddingVertical: 4,
-    borderRadius: radii.sm,
-  },
-  duePillText: {
-    ...typography.captionBold,
-    color: '#B45309',
-    fontSize: 12,
-    marginRight: 2,
-  },
   actionRow: {
     flexDirection: 'row',
-    alignItems: 'center',
+    alignItems: 'stretch',
     marginBottom: spacing.md,
   },
-  newBillBtn: {
-    flex: 1.3,
-    flexDirection: 'row',
+  quickTile: {
+    flex: 1,
+    minHeight: 82,
+    borderRadius: 20,
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: colors.primary,
-    borderRadius: 16,
-    height: 56,
-    paddingHorizontal: spacing.md,
-    marginRight: spacing.sm + 2,
-  },
-  newBillPlusCircle: {
-    width: 28,
-    height: 28,
-    borderRadius: 14,
-    backgroundColor: 'rgba(255, 255, 255, 0.22)',
-    alignItems: 'center',
-    justifyContent: 'center',
+    paddingVertical: spacing.sm + 2,
+    paddingHorizontal: spacing.xs,
     marginRight: spacing.sm,
   },
-  newBillText: {
-    ...typography.bodyBold,
-    color: colors.textInverse,
-    fontSize: 16,
+  quickTileLast: {
+    marginRight: 0,
   },
-  addProductBtn: {
-    flex: 1,
-    flexDirection: 'row',
+  quickTilePrimary: {
+    backgroundColor: colors.primary,
+  },
+  quickTileLight: {
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: '#E4EFE9',
+  },
+  quickTileIconWrap: {
+    position: 'relative',
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: colors.surface,
-    borderRadius: 16,
-    height: 56,
-    paddingHorizontal: spacing.md,
-    borderWidth: 1,
-    borderColor: '#E5ECE9',
+    marginBottom: 6,
   },
-  addProductText: {
-    ...typography.bodyBold,
+  dueTileDot: {
+    position: 'absolute',
+    top: -2,
+    right: -4,
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+    backgroundColor: '#F59E0B',
+    borderWidth: 1.5,
+    borderColor: colors.surface,
+  },
+  quickTileTextPrimary: {
+    fontFamily: fonts.bold,
+    color: colors.textInverse,
+    fontSize: 12.5,
+    lineHeight: 15,
+    textAlign: 'center',
+  },
+  quickTileText: {
+    fontFamily: fonts.semiBold,
     color: colors.text,
-    fontSize: 14,
-    marginLeft: spacing.xs + 2,
+    fontSize: 12.5,
+    lineHeight: 15,
+    textAlign: 'center',
   },
   lowStockBanner: {
     flexDirection: 'row',

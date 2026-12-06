@@ -17,9 +17,10 @@ import {
   ReceiptIndianRupee,
   Check,
   RotateCcw,
+  Clock,
 } from 'lucide-react-native';
 import { colors, spacing, radii, typography, shadows, fonts, scaleToPixel } from '../theme';
-import { EmptyState, BillDetailsShimmer } from '../components/common';
+import { EmptyState, BillDetailsShimmer, Modal } from '../components/common';
 import { billingService } from '../services/billingService';
 import { pdfService } from '../services/pdfService';
 import { settingsService } from '../services/settingsService';
@@ -35,6 +36,8 @@ export const BillDetailsScreen = ({ route, navigation }) => {
   const [printing, setPrinting] = useState(false);
   const [sharing, setSharing] = useState(false);
   const [cancelling, setCancelling] = useState(false);
+  const [updatingStatus, setUpdatingStatus] = useState(false);
+  const [confirmAction, setConfirmAction] = useState(null); // 'return' | 'unpaid' | null
   const isMountedRef = useRef(true);
 
   useEffect(() => {
@@ -80,6 +83,7 @@ export const BillDetailsScreen = ({ route, navigation }) => {
   const bill = billData?.bill || null;
   const items = billData?.items || [];
   const isCancelled = bill?.paymentStatus === 'cancelled';
+  const isPending = bill?.paymentStatus === 'pending';
 
   const formattedTimestamp = bill?.createdAt
     ? new Date(bill.createdAt).toLocaleDateString('en-IN', {
@@ -161,38 +165,83 @@ export const BillDetailsScreen = ({ route, navigation }) => {
     }
   };
 
+  const handleUpdatePaymentStatus = async nextStatus => {
+    if (!bill || updatingStatus || isCancelled) {
+      return;
+    }
+    const performUpdate = async () => {
+      try {
+        setUpdatingStatus(true);
+        await billingService.updatePaymentStatus(bill.id, nextStatus);
+        await loadBillDetails();
+      } catch (err) {
+        if (isMountedRef.current) {
+          Alert.alert(t('common.error'), err?.message || t('billDetails.statusUpdateErr'));
+        }
+      } finally {
+        if (isMountedRef.current) {
+          setUpdatingStatus(false);
+        }
+      }
+    };
+
+    if (nextStatus === 'pending') {
+      setConfirmAction('unpaid');
+      return;
+    }
+
+    await performUpdate();
+  };
+
+  const handleConfirmUnpaid = async () => {
+    if (!bill || updatingStatus || isCancelled) {
+      return;
+    }
+    try {
+      setUpdatingStatus(true);
+      await billingService.updatePaymentStatus(bill.id, 'pending');
+      await loadBillDetails();
+      if (isMountedRef.current) {
+        setConfirmAction(null);
+      }
+    } catch (err) {
+      if (isMountedRef.current) {
+        Alert.alert(t('common.error'), err?.message || t('billDetails.statusUpdateErr'));
+      }
+    } finally {
+      if (isMountedRef.current) {
+        setUpdatingStatus(false);
+      }
+    }
+  };
+
   const handleCancelBill = () => {
     if (!bill || cancelling) {
       return;
     }
-    Alert.alert(
-      t('billDetails.returnTitle'),
-      t('billDetails.returnMsg', { billNumber: bill.billNumber }),
-      [
-        { text: t('common.back'), style: 'cancel' },
-        {
-          text: t('billDetails.confirmReturn'),
-          style: 'destructive',
-          onPress: async () => {
-            try {
-              setCancelling(true);
-              await billingService.returnAndDeleteBill(bill.id);
-              if (isMountedRef.current) {
-                navigation.goBack();
-              }
-            } catch (err) {
-              if (isMountedRef.current) {
-                Alert.alert(t('common.error'), err.message || t('billDetails.returnErr'));
-              }
-            } finally {
-              if (isMountedRef.current) {
-                setCancelling(false);
-              }
-            }
-          },
-        },
-      ]
-    );
+    setConfirmAction('return');
+  };
+
+  const handleConfirmReturn = async () => {
+    if (!bill || cancelling) {
+      return;
+    }
+    try {
+      setCancelling(true);
+      await billingService.returnAndDeleteBill(bill.id);
+      if (isMountedRef.current) {
+        setConfirmAction(null);
+        navigation.goBack();
+      }
+    } catch (err) {
+      if (isMountedRef.current) {
+        Alert.alert(t('common.error'), err.message || t('billDetails.returnErr'));
+      }
+    } finally {
+      if (isMountedRef.current) {
+        setCancelling(false);
+      }
+    }
   };
 
   const totalDiscount =
@@ -238,19 +287,38 @@ export const BillDetailsScreen = ({ route, navigation }) => {
         </View>
 
         {bill ? (
-          <View style={[styles.statusPill, isCancelled ? styles.statusPillCancelled : styles.statusPillPaid]}>
+          <View
+            style={[
+              styles.statusPill,
+              isCancelled
+                ? styles.statusPillCancelled
+                : isPending
+                  ? styles.statusPillPending
+                  : styles.statusPillPaid,
+            ]}
+          >
             {isCancelled ? (
               <XCircle size={13} color={colors.danger} />
+            ) : isPending ? (
+              <Clock size={13} color="#B45309" />
             ) : (
               <Check size={14} color={colors.primary} strokeWidth={2.6} />
             )}
             <Text
               style={[
                 styles.statusPillText,
-                isCancelled ? styles.statusPillTextCancelled : styles.statusPillTextPaid,
+                isCancelled
+                  ? styles.statusPillTextCancelled
+                  : isPending
+                    ? styles.statusPillTextPending
+                    : styles.statusPillTextPaid,
               ]}
             >
-              {isCancelled ? t('billDetails.cancelledShort') : t('billDetails.paidShort')}
+              {isCancelled
+                ? t('billDetails.cancelledShort')
+                : isPending
+                  ? t('billDetails.unpaidShort')
+                  : t('billDetails.paidShort')}
             </Text>
           </View>
         ) : (
@@ -352,9 +420,13 @@ export const BillDetailsScreen = ({ route, navigation }) => {
 
               <View style={styles.grandTotalRow}>
                 <Text style={styles.grandTotalLabel}>
-                  {isCancelled ? t('common.grandTotal') : t('billDetails.totalPaid')}
+                  {isCancelled
+                    ? t('common.grandTotal')
+                    : isPending
+                      ? t('billDetails.totalDue')
+                      : t('billDetails.totalPaid')}
                 </Text>
-                <Text style={styles.grandTotalValue}>
+                <Text style={[styles.grandTotalValue, isPending && styles.grandTotalValuePending]}>
                   ₹{(Number(bill.finalAmount) || 0).toFixed(2)}
                 </Text>
               </View>
@@ -405,23 +477,143 @@ export const BillDetailsScreen = ({ route, navigation }) => {
             </View>
 
             {!isCancelled && (
-              <TouchableOpacity
-                style={[styles.returnBtn, cancelling && styles.btnDisabled]}
-                onPress={handleCancelBill}
-                disabled={cancelling}
-                activeOpacity={0.8}
-              >
-                {cancelling ? (
-                  <ActivityIndicator size="small" color={colors.primary} />
-                ) : (
-                  <RotateCcw size={16} color={colors.primary} />
-                )}
-                <Text style={styles.returnBtnText}>{t('billDetails.returnItems')}</Text>
-              </TouchableOpacity>
+              <View style={styles.secondaryActionsRow}>
+                <TouchableOpacity
+                  style={[
+                    isPending ? styles.markPaidHalfBtn : styles.markUnpaidBtn,
+                    updatingStatus && styles.btnDisabled,
+                  ]}
+                  onPress={() => handleUpdatePaymentStatus(isPending ? 'paid' : 'pending')}
+                  disabled={updatingStatus || cancelling}
+                  activeOpacity={0.8}
+                >
+                  {updatingStatus ? (
+                    <ActivityIndicator
+                      size="small"
+                      color={isPending ? colors.textInverse : '#B45309'}
+                    />
+                  ) : isPending ? (
+                    <Check size={15} color={colors.textInverse} strokeWidth={2.5} />
+                  ) : (
+                    <Clock size={15} color="#B45309" />
+                  )}
+                  <Text
+                    style={isPending ? styles.markPaidHalfBtnText : styles.markUnpaidBtnText}
+                    numberOfLines={1}
+                  >
+                    {isPending ? t('billDetails.markAsPaid') : t('billDetails.markAsUnpaid')}
+                  </Text>
+                </TouchableOpacity>
+
+                <TouchableOpacity
+                  style={[styles.returnBtn, cancelling && styles.btnDisabled]}
+                  onPress={handleCancelBill}
+                  disabled={cancelling || updatingStatus}
+                  activeOpacity={0.8}
+                >
+                  {cancelling ? (
+                    <ActivityIndicator size="small" color={colors.primary} />
+                  ) : (
+                    <RotateCcw size={16} color={colors.primary} />
+                  )}
+                  <Text style={styles.returnBtnText} numberOfLines={1}>
+                    {t('billDetails.returnItems')}
+                  </Text>
+                </TouchableOpacity>
+              </View>
             )}
           </View>
         </View>
       )}
+
+      {/* Custom Confirmation Popup for Return Items / Mark Unpaid */}
+      <Modal
+        visible={Boolean(confirmAction)}
+        hideHeader
+        maxWidth={360}
+        onClose={() => {
+          if (!cancelling && !updatingStatus) {
+            setConfirmAction(null);
+          }
+        }}
+      >
+        <View style={styles.confirmModalContent}>
+          <View
+            style={[
+              styles.confirmIconCircle,
+              confirmAction === 'return'
+                ? styles.confirmIconCircleDanger
+                : styles.confirmIconCircleAmber,
+            ]}
+          >
+            {confirmAction === 'return' ? (
+              <RotateCcw size={26} color={colors.danger} />
+            ) : (
+              <Clock size={26} color="#D97706" />
+            )}
+          </View>
+
+          <Text style={styles.confirmTitle}>
+            {confirmAction === 'return'
+              ? t('billDetails.returnTitle')
+              : t('billDetails.markUnpaidTitle')}
+          </Text>
+
+          {bill ? (
+            <View style={styles.confirmBillPill}>
+              <Text style={styles.confirmBillPillText} numberOfLines={1}>
+                {bill.billNumber} • {itemCountLabel} • ₹{(Number(bill.finalAmount) || 0).toFixed(2)}
+              </Text>
+            </View>
+          ) : null}
+
+          <Text style={styles.confirmDesc}>
+            {confirmAction === 'return'
+              ? t('billDetails.returnMsg', { billNumber: bill?.billNumber || '' })
+              : t('billDetails.markUnpaidMsg', { billNumber: bill?.billNumber || '' })}
+          </Text>
+
+          <View style={styles.confirmActionsRow}>
+            <TouchableOpacity
+              style={[
+                styles.confirmCancelBtn,
+                (cancelling || updatingStatus) && styles.btnDisabled,
+              ]}
+              onPress={() => setConfirmAction(null)}
+              disabled={cancelling || updatingStatus}
+              activeOpacity={0.8}
+            >
+              <Text style={styles.confirmCancelBtnText}>{t('common.back')}</Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={[
+                styles.confirmPrimaryBtn,
+                confirmAction === 'return'
+                  ? styles.confirmPrimaryBtnDanger
+                  : styles.confirmPrimaryBtnAmber,
+                (cancelling || updatingStatus) && styles.btnDisabled,
+              ]}
+              onPress={confirmAction === 'return' ? handleConfirmReturn : handleConfirmUnpaid}
+              disabled={cancelling || updatingStatus}
+              activeOpacity={0.85}
+            >
+              {cancelling || updatingStatus ? (
+                <ActivityIndicator size="small" color={colors.textInverse} />
+              ) : confirmAction === 'return' ? (
+                <RotateCcw size={15} color={colors.textInverse} />
+              ) : (
+                <Clock size={15} color={colors.textInverse} />
+              )}
+              <Text style={styles.confirmPrimaryBtnText} numberOfLines={1}>
+                {confirmAction === 'return'
+                  ? t('billDetails.confirmReturn')
+                  : t('billDetails.markAsUnpaid')}
+              </Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      </Modal>
     </SafeAreaView>
   );
 };
@@ -480,6 +672,9 @@ const styles = StyleSheet.create({
   statusPillPaid: {
     backgroundColor: '#E3F5EB',
   },
+  statusPillPending: {
+    backgroundColor: '#FEF3D6',
+  },
   statusPillCancelled: {
     backgroundColor: '#FEE2E2',
   },
@@ -490,6 +685,9 @@ const styles = StyleSheet.create({
   },
   statusPillTextPaid: {
     color: colors.primary,
+  },
+  statusPillTextPending: {
+    color: '#B45309',
   },
   statusPillTextCancelled: {
     color: colors.danger,
@@ -645,6 +843,9 @@ const styles = StyleSheet.create({
     fontSize: 23,
     color: colors.primary,
   },
+  grandTotalValuePending: {
+    color: '#D97706',
+  },
   notesBox: {
     padding: spacing.md,
     backgroundColor: '#FEF3C7',
@@ -709,23 +910,158 @@ const styles = StyleSheet.create({
     color: colors.text,
     marginLeft: spacing.sm,
   },
+  secondaryActionsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginTop: spacing.sm + 2,
+  },
+  markPaidHalfBtn: {
+    flex: 1,
+    height: 44,
+    borderRadius: radii.full,
+    backgroundColor: colors.primary,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: spacing.sm,
+    marginRight: spacing.sm,
+  },
+  markPaidHalfBtnText: {
+    fontFamily: fonts.bold,
+    fontSize: 13.5,
+    color: colors.textInverse,
+    marginLeft: 6,
+  },
+  markUnpaidBtn: {
+    flex: 1,
+    height: 44,
+    borderRadius: radii.full,
+    backgroundColor: '#FFFBEB',
+    borderWidth: 1,
+    borderColor: '#FDE68A',
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: spacing.sm,
+    marginRight: spacing.sm,
+  },
+  markUnpaidBtnText: {
+    fontFamily: fonts.bold,
+    fontSize: 13.5,
+    color: '#B45309',
+    marginLeft: 6,
+  },
   returnBtn: {
+    flex: 1,
     height: 44,
     borderRadius: radii.full,
     backgroundColor: '#E8F7EF',
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    marginTop: spacing.sm + 2,
     paddingHorizontal: spacing.md,
   },
   returnBtnText: {
     fontFamily: fonts.bold,
-    fontSize: 14,
+    fontSize: 13.5,
     color: colors.primary,
-    marginLeft: spacing.sm,
+    marginLeft: 6,
   },
   btnDisabled: {
     opacity: 0.65,
+  },
+  confirmModalContent: {
+    alignItems: 'center',
+    paddingTop: spacing.xs,
+  },
+  confirmIconCircle: {
+    width: 60,
+    height: 60,
+    borderRadius: 30,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: spacing.md,
+    borderWidth: 1.5,
+  },
+  confirmIconCircleDanger: {
+    backgroundColor: '#FEF2F2',
+    borderColor: '#FECACA',
+  },
+  confirmIconCircleAmber: {
+    backgroundColor: '#FFFBEB',
+    borderColor: '#FDE68A',
+  },
+  confirmTitle: {
+    fontFamily: fonts.bold,
+    fontSize: 18,
+    color: colors.text,
+    textAlign: 'center',
+    marginBottom: spacing.xs + 2,
+  },
+  confirmBillPill: {
+    backgroundColor: '#F3F7F5',
+    borderRadius: radii.full,
+    paddingHorizontal: spacing.md,
+    paddingVertical: 5,
+    borderWidth: 1,
+    borderColor: '#E1ECE6',
+    marginBottom: spacing.sm + 2,
+    maxWidth: '100%',
+  },
+  confirmBillPillText: {
+    fontFamily: fonts.semiBold,
+    fontSize: 12,
+    color: colors.textSecondary,
+  },
+  confirmDesc: {
+    fontFamily: fonts.regular,
+    fontSize: 13.5,
+    lineHeight: 20,
+    color: colors.textSecondary,
+    textAlign: 'center',
+    marginBottom: spacing.lg,
+  },
+  confirmActionsRow: {
+    flexDirection: 'row',
+    width: '100%',
+    alignItems: 'center',
+  },
+  confirmCancelBtn: {
+    flex: 0.85,
+    height: 46,
+    borderRadius: radii.full,
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: '#DDE7E2',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginRight: spacing.sm + 2,
+    paddingHorizontal: spacing.md,
+  },
+  confirmCancelBtnText: {
+    fontFamily: fonts.bold,
+    fontSize: 14,
+    color: colors.text,
+  },
+  confirmPrimaryBtn: {
+    flex: 1.25,
+    height: 46,
+    borderRadius: radii.full,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: spacing.md,
+  },
+  confirmPrimaryBtnDanger: {
+    backgroundColor: colors.danger,
+  },
+  confirmPrimaryBtnAmber: {
+    backgroundColor: '#D97706',
+  },
+  confirmPrimaryBtnText: {
+    fontFamily: fonts.bold,
+    fontSize: 14,
+    color: colors.textInverse,
+    marginLeft: 6,
   },
 });
