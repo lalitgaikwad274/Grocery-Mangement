@@ -21,21 +21,19 @@ import {
   CirclePause,
 } from 'lucide-react-native';
 import { colors, spacing, typography, radii, shadows } from '../theme';
-import { Card, Button, EmptyState, HomeDashboardShimmer } from '../components/common';
+import {
+  Card,
+  Button,
+  EmptyState,
+  HomeDashboardShimmer,
+  RecentTransactionCard,
+} from '../components/common';
 import { billingService } from '../services/billingService';
 import { productService } from '../services/productService';
 import { settingsService } from '../services/settingsService';
 import { pausedBillsService } from '../services/pausedBillsService';
 import { useTranslation } from '../i18n';
-
-const formatRupeeAmount = value => {
-  const num = Number(value) || 0;
-  const hasDecimals = Math.abs(num % 1) > 0.001;
-  return num.toLocaleString('en-IN', {
-    minimumFractionDigits: hasDecimals ? 2 : 0,
-    maximumFractionDigits: 2,
-  });
-};
+import { formatRupeeAmount } from '../utils/formatters';
 
 export const HomeScreen = ({ navigation }) => {
   const { t, translatePaymentMethod } = useTranslation();
@@ -121,83 +119,6 @@ export const HomeScreen = ({ navigation }) => {
     } else {
       Alert.alert(t('home.stockAlertTitle'), t('home.allStockHealthyMsg'));
     }
-  };
-
-  const formatBillTimestamp = timestamp => {
-    if (!timestamp) {
-      return '';
-    }
-    const billDate = new Date(timestamp);
-    const now = new Date();
-    const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
-    const startOfYesterday = startOfToday - 24 * 60 * 60 * 1000;
-    const startOfBillDay = new Date(
-      billDate.getFullYear(),
-      billDate.getMonth(),
-      billDate.getDate()
-    ).getTime();
-
-    let dayLabel;
-    if (startOfBillDay === startOfToday) {
-      dayLabel = t('home.today');
-    } else if (startOfBillDay === startOfYesterday) {
-      dayLabel = t('home.yesterday');
-    } else {
-      dayLabel = billDate.toLocaleDateString('en-IN', {
-        day: '2-digit',
-        month: 'short',
-      });
-    }
-
-    const timeLabel = billDate.toLocaleTimeString([], {
-      hour: '2-digit',
-      minute: '2-digit',
-    });
-
-    return `${dayLabel}, ${timeLabel}`;
-  };
-
-  const getMethodPillStyle = method => {
-    const clean = (method || 'cash').toLowerCase();
-    if (clean === 'card') {
-      return {
-        box: styles.methodBoxBlue,
-        text: styles.methodTextBlue,
-      };
-    }
-    if (clean === 'other' || clean === 'credit') {
-      return {
-        box: styles.methodBoxAmber,
-        text: styles.methodTextAmber,
-      };
-    }
-    return {
-      box: styles.methodBoxGreen,
-      text: styles.methodTextGreen,
-    };
-  };
-
-  const getStatusBadgeConfig = status => {
-    const clean = (status || 'paid').toLowerCase();
-    if (clean === 'cancelled') {
-      return {
-        label: t('home.statusCancelled'),
-        pill: styles.statusPillDanger,
-        text: styles.statusTextDanger,
-      };
-    }
-    if (clean === 'pending') {
-      return {
-        label: t('home.statusPending'),
-        pill: styles.statusPillAmber,
-        text: styles.statusTextAmber,
-      };
-    }
-    return {
-      label: t('home.statusPaid'),
-      pill: styles.statusPillGreen,
-      text: styles.statusTextGreen,
-    };
   };
 
   const firstLowStockName = stats.lowStockProducts?.[0]?.name || '';
@@ -436,45 +357,13 @@ export const HomeScreen = ({ navigation }) => {
             onAction={() => navigation.navigate('Billing', { startNewBill: Date.now() })}
           />
         ) : (
-          stats.recentBills.map(bill => {
-            const methodStyle = getMethodPillStyle(bill.paymentMethod);
-            const statusCfg = getStatusBadgeConfig(bill.paymentStatus);
-            const timeText = formatBillTimestamp(bill.createdAt);
-            const metaText = timeText ? `${bill.billNumber} • ${timeText}` : bill.billNumber;
-
-            return (
-              <TouchableOpacity
-                key={bill.id}
-                style={[styles.transactionCard, shadows.card]}
-                activeOpacity={0.8}
-                onPress={() => navigation.navigate('BillDetails', { billId: bill.id })}
-              >
-                <View style={styles.transLeft}>
-                  <View style={[styles.methodBox, methodStyle.box]}>
-                    <Text style={[styles.methodBoxText, methodStyle.text]} numberOfLines={1}>
-                      {translatePaymentMethod(bill.paymentMethod || 'cash')}
-                    </Text>
-                  </View>
-
-                  <View style={styles.transInfoWrap}>
-                    <Text style={styles.transCustomer} numberOfLines={1}>
-                      {bill.customerName ? bill.customerName : t('home.walkInCustomer')}
-                    </Text>
-                    <Text style={styles.transMeta} numberOfLines={1}>
-                      {metaText}
-                    </Text>
-                  </View>
-                </View>
-
-                <View style={styles.transRight}>
-                  <Text style={styles.transAmount}>₹{formatRupeeAmount(bill.finalAmount)}</Text>
-                  <View style={[styles.statusPill, statusCfg.pill]}>
-                    <Text style={[styles.statusPillText, statusCfg.text]}>{statusCfg.label}</Text>
-                  </View>
-                </View>
-              </TouchableOpacity>
-            );
-          })
+          stats.recentBills.map(bill => (
+            <RecentTransactionCard
+              key={bill.id}
+              bill={bill}
+              onPress={() => navigation.navigate('BillDetails', { billId: bill.id })}
+            />
+          ))
         )}
           </>
         )}
@@ -834,104 +723,5 @@ const styles = StyleSheet.create({
     color: colors.primary,
     fontSize: 13,
     marginRight: 2,
-  },
-  transactionCard: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    backgroundColor: colors.surface,
-    borderRadius: 16,
-    borderWidth: 1,
-    borderColor: '#EDF2EF',
-    paddingHorizontal: spacing.md,
-    paddingVertical: spacing.md - 2,
-    marginBottom: spacing.sm + 2,
-  },
-  transLeft: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    flex: 1,
-    marginRight: spacing.sm,
-  },
-  methodBox: {
-    width: 48,
-    height: 44,
-    borderRadius: 12,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginRight: spacing.md,
-    paddingHorizontal: 4,
-  },
-  methodBoxGreen: {
-    backgroundColor: '#E8F7F0',
-  },
-  methodBoxBlue: {
-    backgroundColor: '#EFF6FF',
-  },
-  methodBoxAmber: {
-    backgroundColor: '#FEF6E6',
-  },
-  methodBoxText: {
-    ...typography.captionBold,
-    fontSize: 12,
-  },
-  methodTextGreen: {
-    color: colors.primaryHover,
-  },
-  methodTextBlue: {
-    color: '#2563EB',
-  },
-  methodTextAmber: {
-    color: '#B45309',
-  },
-  transInfoWrap: {
-    flex: 1,
-  },
-  transCustomer: {
-    ...typography.bodyBold,
-    color: colors.text,
-    fontSize: 15,
-  },
-  transMeta: {
-    ...typography.caption,
-    color: colors.textSecondary,
-    fontSize: 12,
-    marginTop: 2,
-  },
-  transRight: {
-    alignItems: 'flex-end',
-  },
-  transAmount: {
-    ...typography.bodyBold,
-    color: colors.text,
-    fontSize: 16,
-    marginBottom: 4,
-  },
-  statusPill: {
-    paddingHorizontal: 10,
-    paddingVertical: 2,
-    borderRadius: radii.full,
-  },
-  statusPillGreen: {
-    backgroundColor: '#E2F8ED',
-  },
-  statusPillAmber: {
-    backgroundColor: '#FEF3D6',
-  },
-  statusPillDanger: {
-    backgroundColor: '#FEE2E2',
-  },
-  statusPillText: {
-    ...typography.captionBold,
-    fontSize: 11,
-  },
-  statusTextGreen: {
-    color: colors.primaryHover,
-  },
-  statusTextAmber: {
-    color: '#B45309',
-  },
-  statusTextDanger: {
-    color: colors.danger,
   },
 });

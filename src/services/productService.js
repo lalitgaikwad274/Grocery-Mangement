@@ -2,6 +2,16 @@ import { database } from '../database';
 import { Q } from '@nozbe/watermelondb';
 import { sanitizeBarcode, barcodesMatch } from '../utils/barcode';
 
+export const DEFAULT_PRODUCT_CATEGORIES = [
+  'Grocery',
+  'Snacks',
+  'Beverages',
+  'Personal Care',
+  'Dairy',
+  'Pharmacy',
+  'General',
+];
+
 class ProductService {
   getCollection() {
     return database.get('products');
@@ -246,7 +256,7 @@ class ProductService {
   async getCategories() {
     try {
       const products = await this.getAllProducts();
-      const set = new Set();
+      const set = new Set(['General']);
       products.forEach(p => {
         if (p.category && p.category.trim()) {
           set.add(p.category.trim());
@@ -255,7 +265,7 @@ class ProductService {
       return ['All', ...Array.from(set).sort()];
     } catch (error) {
       console.error('Error getting categories:', error);
-      return ['All', 'Grocery', 'Snacks', 'Beverages', 'Personal Care', 'Dairy', 'Pharmacy', 'General'];
+      return ['All', ...DEFAULT_PRODUCT_CATEGORIES];
     }
   }
 

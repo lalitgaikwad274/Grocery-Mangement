@@ -317,9 +317,10 @@ export const PaymentScreen = ({ route, navigation }) => {
                     <Text style={styles.billDiscountLabel}>{t('payment.billDiscountInputLabel')}</Text>
                     <Input
                       placeholder="0"
-                      value={billDiscount}
+                      value={billDiscount === '0' ? '' : billDiscount}
                       onChangeText={val => setBillDiscount(sanitizePositiveDecimalInput(val))}
                       keyboardType="decimal-pad"
+                      selectTextOnFocus
                       containerStyle={styles.billDiscountInputWrap}
                       style={styles.billDiscountInputBox}
                       inputStyle={styles.billDiscountInputText}

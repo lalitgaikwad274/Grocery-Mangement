@@ -132,6 +132,7 @@ export const translations = {
       billSummary: 'Bill summary',
       perUnit: 'per {{unit}}',
       discountInlineLabel: 'Discount ₹',
+      discShortLabel: 'Disc ₹',
       taxInlineAmount: 'Tax ₹{{amount}}',
       addManualTitle: 'Add Product Manually',
       addManualSubtitle:
@@ -672,6 +673,7 @@ export const translations = {
       billSummary: 'बिल सारांश',
       perUnit: 'प्रति {{unit}}',
       discountInlineLabel: 'छूट ₹',
+      discShortLabel: 'छूट ₹',
       taxInlineAmount: 'टैक्स ₹{{amount}}',
       addManualTitle: 'मैन्युअल रूप से उत्पाद जोड़ें',
       addManualSubtitle:

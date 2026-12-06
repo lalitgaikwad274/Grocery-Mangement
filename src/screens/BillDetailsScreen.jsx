@@ -18,7 +18,7 @@ import {
   Check,
   RotateCcw,
 } from 'lucide-react-native';
-import { colors, spacing, radii, typography, shadows, fonts } from '../theme';
+import { colors, spacing, radii, typography, shadows, fonts, scaleToPixel } from '../theme';
 import { EmptyState, BillDetailsShimmer } from '../components/common';
 import { billingService } from '../services/billingService';
 import { pdfService } from '../services/pdfService';
@@ -217,7 +217,9 @@ export const BillDetailsScreen = ({ route, navigation }) => {
             bill.customerName ? (
               <>
                 <Text style={styles.headerTitle} numberOfLines={1}>
-                  {bill.customerName}
+                  {bill.customerName
+                    ? bill.customerName.charAt(0).toUpperCase() + bill.customerName.slice(1).toLowerCase()
+                    : ''}
                 </Text>
                 <Text style={styles.headerSubtitle} numberOfLines={1}>
                   {bill.billNumber}
@@ -524,9 +526,10 @@ const styles = StyleSheet.create({
   metaGridRow: {
     flexDirection: 'row',
     alignItems: 'flex-start',
+    gap: scaleToPixel(40)
   },
   metaCol: {
-    flex: 1,
+    // flex: 1,
     paddingRight: spacing.sm,
   },
   metaLabel: {
@@ -537,7 +540,7 @@ const styles = StyleSheet.create({
   },
   metaValue: {
     fontFamily: fonts.bold,
-    fontSize: 14.5,
+    fontSize: 13,
     color: colors.text,
   },
   receiptCard: {

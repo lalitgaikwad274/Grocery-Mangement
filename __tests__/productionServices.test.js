@@ -49,6 +49,7 @@ import {
 } from '../src/utils/barcode';
 import { database } from '../src/database';
 import { toPaise, toRupees, billingService } from '../src/services/billingService';
+import { productService } from '../src/services/productService';
 import { pdfService } from '../src/services/pdfService';
 
 describe('Validation utilities', () => {
@@ -264,5 +265,24 @@ describe('Bill return and delete flow', () => {
     expect(bill.prepareDestroyPermanently).toHaveBeenCalledTimes(1);
     expect(database.batch).toHaveBeenCalledTimes(1);
     expect(database.batch.mock.calls[0]).toHaveLength(5);
+  });
+});
+
+describe('Product categories', () => {
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
+  test('getCategories always includes All and General even when existing products use other categories', async () => {
+    jest.spyOn(productService, 'getAllProducts').mockResolvedValue([
+      { category: 'Grocery' },
+      { category: 'Dairy' },
+    ]);
+
+    const cats = await productService.getCategories();
+    expect(cats[0]).toBe('All');
+    expect(cats).toContain('General');
+    expect(cats).toContain('Grocery');
+    expect(cats).toContain('Dairy');
   });
 });

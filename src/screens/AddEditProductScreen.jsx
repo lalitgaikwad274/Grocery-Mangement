@@ -28,22 +28,13 @@ import {
 } from 'lucide-react-native';
 import { colors, spacing, radii, typography, shadows } from '../theme';
 import { Card, Input, Button, FormDetailsShimmer } from '../components/common';
-import { productService } from '../services/productService';
+import { productService, DEFAULT_PRODUCT_CATEGORIES } from '../services/productService';
 import { barcodeLookupService } from '../services/barcodeLookupService';
 import { ScannerModal } from './ScannerModal';
 import { useTranslation } from '../i18n';
 
 const COMMON_UNITS = ['pcs', 'kg', 'gm', 'ltr', 'ml', 'box', 'strip', 'bag'];
 const COMMON_TAX_RATES = [0, 5, 12, 18, 28];
-const DEFAULT_CATEGORIES = [
-  'Grocery',
-  'Snacks',
-  'Beverages',
-  'Personal Care',
-  'Dairy',
-  'Pharmacy',
-  'General',
-];
 
 export const AddEditProductScreen = ({ route, navigation }) => {
   const { t, translateCategory, translateUnit } = useTranslation();
@@ -78,7 +69,7 @@ export const AddEditProductScreen = ({ route, navigation }) => {
   const [description, setDescription] = useState('');
   const [imageUri, setImageUri] = useState('');
 
-  const [categories, setCategories] = useState(DEFAULT_CATEGORIES);
+  const [categories, setCategories] = useState(DEFAULT_PRODUCT_CATEGORIES);
   const [initializing, setInitializing] = useState(Boolean(productId && !initialProduct));
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
@@ -304,8 +295,8 @@ export const AddEditProductScreen = ({ route, navigation }) => {
       try {
         const cats = await productService.getCategories();
         const filtered = cats.filter(c => c !== 'All');
-        if (active && filtered.length > 0) {
-          setCategories(filtered);
+        if (active) {
+          setCategories(Array.from(new Set([...DEFAULT_PRODUCT_CATEGORIES, ...filtered])));
         }
       } catch (err) {
         console.error('Failed to load categories:', err);

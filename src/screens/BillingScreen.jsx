@@ -11,6 +11,7 @@ import {
   FlatList,
   DeviceEventEmitter,
   Image,
+  Pressable,
 } from 'react-native';
 import {
   Search,
@@ -37,7 +38,7 @@ import {
 import Svg, { Path, Circle, Line } from 'react-native-svg';
 import { useFocusEffect } from '@react-navigation/native';
 import { colors, spacing, radii, typography, shadows, fonts, scaleToPixel } from '../theme';
-import { Button, Input, Card, Modal } from '../components/common';
+import { Button, Input, Card, Modal, RecentTransactionCard } from '../components/common';
 import { productService } from '../services/productService';
 import { billingService } from '../services/billingService';
 import { settingsService } from '../services/settingsService';
@@ -90,6 +91,7 @@ export const BillingScreen = ({ route, navigation }) => {
   // Paused Bills State
   const [pausedBills, setPausedBills] = useState([]);
   const [pausedModalVisible, setPausedModalVisible] = useState(false);
+  const [recentBills, setRecentBills] = useState([]);
 
   // Settings
   const [billingSettings, setBillingSettings] = useState({});
@@ -98,6 +100,7 @@ export const BillingScreen = ({ route, navigation }) => {
   const [lastScannedName, setLastScannedName] = useState('');
   const searchInputRef = useRef(null);
   const searchFocusTimerRef = useRef(null);
+  const discountInputRefs = useRef({});
   const isMountedRef = useRef(true);
 
   useEffect(() => {
@@ -131,10 +134,22 @@ export const BillingScreen = ({ route, navigation }) => {
     }
   }, []);
 
+  const loadRecentBills = useCallback(async () => {
+    try {
+      const stats = await billingService.getDashboardStats();
+      if (isMountedRef.current) {
+        setRecentBills(Array.isArray(stats?.recentBills) ? stats.recentBills : []);
+      }
+    } catch (err) {
+      console.warn('Failed to load recent bills:', err);
+    }
+  }, []);
+
   useFocusEffect(
     useCallback(() => {
       loadSettings();
-    }, [loadSettings])
+      loadRecentBills();
+    }, [loadSettings, loadRecentBills])
   );
 
   useEffect(() => {
@@ -603,6 +618,29 @@ export const BillingScreen = ({ route, navigation }) => {
     });
   };
 
+  const finalizeItemDiscount = index => {
+    setCart(prevCart => {
+      const updated = [...prevCart];
+      const item = updated[index];
+      if (!item) return prevCart;
+      const calc = billingService.calculateItemTotals(item);
+      const cappedDiscount = calc.discount;
+      const rawDiscount = Number(item.discount) || 0;
+      const nextText =
+        cappedDiscount <= 0
+          ? ''
+          : cappedDiscount < rawDiscount
+            ? String(cappedDiscount)
+            : String(item.discountText ?? cappedDiscount).replace(/\.$/, '');
+      updated[index] = {
+        ...item,
+        discount: cappedDiscount,
+        discountText: nextText,
+      };
+      return updated;
+    });
+  };
+
   // Remove item from cart
   const removeItem = index => {
     setCart(prevCart => prevCart.filter((_, i) => i !== index));
@@ -967,56 +1005,87 @@ export const BillingScreen = ({ route, navigation }) => {
           style={styles.cartList}
           contentContainerStyle={[
             styles.cartListContent,
-            cart.length === 0 && styles.emptyCartScrollContent,
+            cart.length === 0 && recentBills.length === 0 && styles.emptyCartScrollContent,
           ]}
           showsVerticalScrollIndicator={false}
           keyboardShouldPersistTaps="handled"
         >
           {cart.length === 0 && (
-            <Card style={styles.startBillCard}>
-              <View style={styles.startBillIconCircle}>
-                <ReceiptText size={30} color={colors.primary} />
-                <View style={styles.startBillPlusBadge}>
-                  <Plus size={12} color={colors.textInverse} />
-                </View>
-              </View>
-
-              <Text style={styles.startBillTitle}>{t('billing.startNewBillTitle')}</Text>
-              <Text style={styles.startBillSubtitle}>{t('billing.startNewBillDesc')}</Text>
-
-              <TouchableOpacity
-                style={[styles.startScanButton, shadows.button]}
-                onPress={() => setScannerVisible(true)}
-                activeOpacity={0.85}
+            <>
+              <Card
+                style={[
+                  styles.startBillCard,
+                  recentBills.length > 0 && styles.startBillCardCompact,
+                ]}
               >
-                <ScanLine size={18} color={colors.textInverse} />
-                <Text style={styles.startScanButtonText}>{t('billing.scanProduct')}</Text>
-              </TouchableOpacity>
+                <View style={styles.startBillIconCircle}>
+                  <ReceiptText size={30} color={colors.primary} />
+                  <View style={styles.startBillPlusBadge}>
+                    <Plus size={12} color={colors.textInverse} />
+                  </View>
+                </View>
 
-              <View style={styles.startSecondaryRow}>
-                <TouchableOpacity
-                  style={styles.startSecondaryBtnLeft}
-                  onPress={() => navigation.navigate('Products')}
-                  activeOpacity={0.8}
-                >
-                  <Package size={16} color={colors.text} />
-                  <Text style={styles.startSecondaryBtnText} numberOfLines={1}>
-                    {t('billing.browseProducts')}
-                  </Text>
-                </TouchableOpacity>
+                <Text style={styles.startBillTitle}>{t('billing.startNewBillTitle')}</Text>
+                <Text style={styles.startBillSubtitle}>{t('billing.startNewBillDesc')}</Text>
 
                 <TouchableOpacity
-                  style={styles.startSecondaryBtnRight}
-                  onPress={() => setShowManualForm(true)}
-                  activeOpacity={0.8}
+                  style={[styles.startScanButton, shadows.button]}
+                  onPress={() => setScannerVisible(true)}
+                  activeOpacity={0.85}
                 >
-                  <Pencil size={15} color={colors.text} />
-                  <Text style={styles.startSecondaryBtnText} numberOfLines={1}>
-                    {t('billing.addManually')}
-                  </Text>
+                  <ScanLine size={18} color={colors.textInverse} />
+                  <Text style={styles.startScanButtonText}>{t('billing.scanProduct')}</Text>
                 </TouchableOpacity>
-              </View>
-            </Card>
+
+                <View style={styles.startSecondaryRow}>
+                  <TouchableOpacity
+                    style={styles.startSecondaryBtnLeft}
+                    onPress={() => navigation.navigate('Products')}
+                    activeOpacity={0.8}
+                  >
+                    <Package size={16} color={colors.text} />
+                    <Text style={styles.startSecondaryBtnText} numberOfLines={1}>
+                      {t('billing.browseProducts')}
+                    </Text>
+                  </TouchableOpacity>
+
+                  <TouchableOpacity
+                    style={styles.startSecondaryBtnRight}
+                    onPress={() => setShowManualForm(true)}
+                    activeOpacity={0.8}
+                  >
+                    <Pencil size={15} color={colors.text} />
+                    <Text style={styles.startSecondaryBtnText} numberOfLines={1}>
+                      {t('billing.addManually')}
+                    </Text>
+                  </TouchableOpacity>
+                </View>
+              </Card>
+
+              {recentBills.length > 0 && (
+                <View style={styles.recentSection}>
+                  <View style={styles.recentHeaderRow}>
+                    <Text style={styles.recentSectionTitle}>{t('home.recentTransactions')}</Text>
+                    <TouchableOpacity
+                      style={styles.recentViewAllBtn}
+                      onPress={() => navigation.navigate('History')}
+                      activeOpacity={0.75}
+                    >
+                      <Text style={styles.recentViewAllText}>{t('home.viewAll')}</Text>
+                      <ChevronRight size={15} color={colors.primary} />
+                    </TouchableOpacity>
+                  </View>
+
+                  {recentBills.slice(0, 5).map(bill => (
+                    <RecentTransactionCard
+                      key={bill.id}
+                      bill={bill}
+                      onPress={() => navigation.navigate('BillDetails', { billId: bill.id })}
+                    />
+                  ))}
+                </View>
+              )}
+            </>
           )}
 
           {cart.length > 0 && (
@@ -1072,8 +1141,10 @@ export const BillingScreen = ({ route, navigation }) => {
                 const pieceMode = isPieceUnit(itemUnit);
                 const itemImageUri = item?.imageUri || '';
                 const showItemImage = Boolean(itemImageUri && !failedImageUris[itemImageUri]);
+                const itemKey = item.cartItemId || `${item.id}-${index}`;
+                const hasItemDiscount = (Number(item.discount) || 0) > 0;
                 return (
-                  <Card key={item.cartItemId || `${item.id}-${index}`} style={styles.cartItemCard}>
+                  <Card key={itemKey} style={styles.cartItemCard}>
                     {/* Row 1: Thumb + Name/Rate + Line Total */}
                     <View style={styles.cartItemTop}>
                       {showItemImage ? (
@@ -1151,12 +1222,32 @@ export const BillingScreen = ({ route, navigation }) => {
                       </View>
 
                       {billingSettings.allowItemDiscount !== false ? (
-                        <View style={styles.itemDiscountWrapper}>
-                          <Tag size={13} color={colors.textSecondary} />
-                          <Text style={styles.discLabel} numberOfLines={1}>
-                            {t('billing.discountInlineLabel')}
+                        <Pressable
+                          style={[
+                            styles.itemDiscountWrapper,
+                            hasItemDiscount && styles.itemDiscountWrapperActive,
+                          ]}
+                          onPress={() => discountInputRefs.current[itemKey]?.focus?.()}
+                        >
+                          <Tag
+                            size={13}
+                            color={hasItemDiscount ? colors.primary : colors.textSecondary}
+                            style={styles.discIcon}
+                          />
+                          <Text
+                            style={[styles.discLabel, hasItemDiscount && styles.discLabelActive]}
+                            numberOfLines={1}
+                          >
+                            {t('billing.discShortLabel')}
                           </Text>
                           <TextInput
+                            ref={ref => {
+                              if (ref) {
+                                discountInputRefs.current[itemKey] = ref;
+                              } else {
+                                delete discountInputRefs.current[itemKey];
+                              }
+                            }}
                             placeholder="0"
                             placeholderTextColor={colors.textMuted}
                             value={
@@ -1167,10 +1258,12 @@ export const BillingScreen = ({ route, navigation }) => {
                                   : ''
                             }
                             onChangeText={val => updateItemDiscount(index, val)}
+                            onEndEditing={() => finalizeItemDiscount(index)}
                             keyboardType="decimal-pad"
+                            selectTextOnFocus
                             style={styles.itemDiscTextInput}
                           />
-                        </View>
+                        </Pressable>
                       ) : (
                         <View style={styles.discountSpacer} />
                       )}
@@ -1188,11 +1281,7 @@ export const BillingScreen = ({ route, navigation }) => {
               })}
 
               {/* Add More Items Section */}
-              <TouchableOpacity
-                style={styles.addMoreSection}
-                onPress={() => setScannerVisible(true)}
-                activeOpacity={0.8}
-              >
+              <View style={styles.addMoreSection}>
                 <View style={styles.addMoreIllustrationWrap}>
                   <Svg
                     width={140}
@@ -1230,7 +1319,7 @@ export const BillingScreen = ({ route, navigation }) => {
                 </View>
                 <Text style={styles.addMoreTitle}>{t('billing.addMoreTitle')}</Text>
                 <Text style={styles.addMoreSubtitle}>{t('billing.addMoreSub')}</Text>
-              </TouchableOpacity>
+              </View>
             </>
           )}
         </ScrollView>
@@ -1726,6 +1815,34 @@ const styles = StyleSheet.create({
     borderColor: '#E5EFEA',
     alignItems: 'center',
   },
+  startBillCardCompact: {
+    paddingVertical: spacing.lg + 2,
+    marginTop: spacing.xs,
+  },
+  recentSection: {
+    marginTop: spacing.lg,
+  },
+  recentHeaderRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: spacing.sm + 2,
+  },
+  recentSectionTitle: {
+    ...typography.h3,
+    color: colors.text,
+    fontSize: 16.5,
+  },
+  recentViewAllBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  recentViewAllText: {
+    ...typography.captionBold,
+    color: colors.primary,
+    fontSize: 13,
+    marginRight: 2,
+  },
   startBillIconCircle: {
     width: 72,
     height: 72,
@@ -2056,12 +2173,13 @@ const styles = StyleSheet.create({
     marginTop: 2,
   },
   deleteButton: {
-    width: 38,
-    height: 38,
-    borderRadius: 12,
+    width: 34,
+    height: 34,
+    borderRadius: 10,
     backgroundColor: '#FEE2E2',
     alignItems: 'center',
     justifyContent: 'center',
+    flexShrink: 0,
   },
   cartUnitRow: {
     flexDirection: 'row',
@@ -2100,21 +2218,22 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     backgroundColor: '#F3F7F5',
     borderRadius: radii.full,
-    padding: 3,
+    padding: 2,
+    flexShrink: 0,
   },
   stepMinusBtn: {
-    width: 32,
-    height: 32,
-    borderRadius: 16,
+    width: 28,
+    height: 28,
+    borderRadius: 14,
     backgroundColor: colors.surface,
     alignItems: 'center',
     justifyContent: 'center',
     ...shadows.card,
   },
   stepPlusBtn: {
-    width: 32,
-    height: 32,
-    borderRadius: 16,
+    width: 28,
+    height: 28,
+    borderRadius: 14,
     backgroundColor: colors.primary,
     alignItems: 'center',
     justifyContent: 'center',
@@ -2122,22 +2241,24 @@ const styles = StyleSheet.create({
   stepValueWrap: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingHorizontal: spacing.xs,
+    paddingHorizontal: 3,
   },
   stepQtyInput: {
     ...typography.bodyBold,
     color: colors.text,
-    fontSize: 14,
+    fontSize: 13.5,
     minWidth: 18,
-    maxWidth: 48,
-    paddingVertical: 1,
+    maxWidth: 46,
+    paddingVertical: 0,
     paddingHorizontal: 1,
+    includeFontPadding: false,
+    textAlignVertical: 'center',
     textAlign: 'center',
   },
   stepUnit: {
     ...typography.bodyBold,
     color: colors.text,
-    fontSize: 13.5,
+    fontSize: 13,
     marginLeft: 2,
   },
   itemTotalAmount: {
@@ -2148,44 +2269,58 @@ const styles = StyleSheet.create({
   },
   itemDiscountWrapper: {
     flex: 1,
-    flexShrink: 1,
+    minWidth: 0,
+    overflow: 'hidden',
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'center',
     borderStyle: 'dashed',
     borderWidth: 1,
     borderColor: '#CBD5E1',
-    borderRadius: 12,
-    height: 38,
-    paddingHorizontal: spacing.xs + 2,
-    marginHorizontal: spacing.xs + 2,
+    borderRadius: 10,
+    height: 34,
+    paddingHorizontal: 8,
+    marginHorizontal: 6,
     backgroundColor: '#FAFDFB',
+  },
+  itemDiscountWrapperActive: {
+    borderColor: colors.primaryBorder,
+    backgroundColor: colors.primarySubtle,
   },
   discountSpacer: {
     flex: 1,
   },
+  discIcon: {
+    flexShrink: 0,
+  },
   discLabel: {
-    ...typography.captionBold,
+    fontFamily: fonts.semiBold,
     color: colors.textSecondary,
     fontSize: 12,
     marginLeft: 4,
+    flexShrink: 0,
+  },
+  discLabelActive: {
+    color: colors.primaryHover,
   },
   itemDiscTextInput: {
-    ...typography.captionBold,
+    flex: 1,
+    minWidth: 26,
+    height: 34,
+    fontFamily: fonts.bold,
     color: colors.text,
     fontSize: 12.5,
-    minWidth: 16,
-    maxWidth: 40,
     paddingVertical: 0,
-    paddingHorizontal: 2,
+    paddingHorizontal: 3,
+    includeFontPadding: false,
+    textAlignVertical: 'center',
     textAlign: 'left',
   },
   addMoreSection: {
     alignItems: 'center',
     justifyContent: 'center',
-    paddingVertical: spacing.xl,
+    paddingVertical: spacing.md,
     paddingHorizontal: spacing.lg,
-    marginBottom: spacing.sm,
+    marginBottom: spacing.xs,
   },
   addMoreIllustrationWrap: {
     width: 140,
