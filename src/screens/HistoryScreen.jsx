@@ -12,7 +12,7 @@ import { useFocusEffect } from '@react-navigation/native';
 import {
   Search,
   Calendar,
-  Receipt,
+  ReceiptIndianRupee,
   FileSpreadsheet,
   ChevronRight,
   TrendingUp,
@@ -100,7 +100,7 @@ export const HistoryScreen = ({ route, navigation }) => {
       >
         <View style={styles.billCardLeft}>
           <View style={[styles.billIconCircle, isCancelled && styles.billIconCircleCancelled]}>
-            <Receipt size={20} color={isCancelled ? colors.danger : colors.primary} />
+            <ReceiptIndianRupee size={20} color={isCancelled ? colors.danger : colors.primary} />
           </View>
           <View style={{ flex: 1 }}>
             <Text style={styles.billNumberText}>{item.billNumber}</Text>
@@ -198,7 +198,7 @@ export const HistoryScreen = ({ route, navigation }) => {
             ListEmptyComponent={
               !loading && (
                 <EmptyState
-                  icon={<Receipt size={36} color={colors.primary} />}
+                  icon={<ReceiptIndianRupee size={36} color={colors.primary} />}
                   title={t('history.noInvoicesTitle')}
                   description={
                     searchQuery

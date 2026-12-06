@@ -4,6 +4,21 @@ import Share from 'react-native-share';
 import { database } from '../database';
 import { Q } from '@nozbe/watermelondb';
 import { settingsService } from './settingsService';
+import { sanitizeBarcode, getBarcodeVariants } from '../utils/barcode';
+
+const parseFiniteNumber = (val, fallback = 0) => {
+  if (val === undefined || val === null || val === '') {
+    return fallback;
+  }
+  const num = Number(val);
+  return Number.isFinite(num) ? num : NaN;
+};
+
+const parseTimestamp = (val, fallback = Date.now()) => {
+  if (!val) return fallback;
+  const ts = new Date(val).getTime();
+  return Number.isFinite(ts) ? ts : fallback;
+};
 
 const getTimestampString = () => {
   const now = new Date();
@@ -59,6 +74,7 @@ class ExcelService {
         'Stock Quantity': p.stockQuantity || 0,
         'Tax Percentage': p.taxPercentage || 0,
         'Description': p.description || '',
+        'Image URI': p.imageUri || '',
         'Created At': p.createdAt ? p.createdAt.toISOString() : '',
         'Updated At': p.updatedAt ? p.updatedAt.toISOString() : '',
       }));
@@ -72,12 +88,18 @@ class ExcelService {
         'Bill Number': b.billNumber || '',
         'Date': b.createdAt ? b.createdAt.toISOString() : '',
         'Customer': [b.customerName, b.customerPhone].filter(Boolean).join(' - '),
+        'Customer Name': b.customerName || '',
+        'Customer Phone': b.customerPhone || '',
+        'Customer Address': b.customerAddress || '',
         'Subtotal': b.subtotal || 0,
+        'Item Discount': b.itemDiscountTotal || 0,
+        'Bill Discount': b.billDiscount || 0,
         'Discount': (b.itemDiscountTotal || 0) + (b.billDiscount || 0),
         'Tax': b.taxTotal || 0,
         'Total': b.finalAmount || 0,
         'Payment Method': b.paymentMethod || 'cash',
         'Status': b.paymentStatus || 'paid',
+        'Notes': b.notes || '',
       }));
       const wsBills = XLSX.utils.json_to_sheet(billRows);
       XLSX.utils.book_append_sheet(wb, wsBills, 'Bills');
@@ -90,9 +112,12 @@ class ExcelService {
         'Product ID': item.productId || '',
         'Barcode': item.barcode || '',
         'Product Name': item.productName || '',
+        'Unit': item.unit || 'pcs',
         'Unit Price': item.unitPrice || 0,
+        'Purchase Price': item.purchasePrice || 0,
         'Quantity': item.quantity || 0,
         'Discount': item.discount || 0,
+        'Tax Percentage': item.taxPercentage || 0,
         'Tax': item.taxAmount || 0,
         'Total': item.total || 0,
       }));
@@ -108,6 +133,9 @@ class ExcelService {
         'Product Name': m.productName || '',
         'Movement Type': m.movementType || '',
         'Quantity': m.quantity || 0,
+        'Previous Stock': m.previousStock || 0,
+        'New Stock': m.newStock || 0,
+        'Reference ID': m.referenceId || '',
         'Date': m.createdAt ? m.createdAt.toISOString() : '',
         'Remarks': m.remarks || '',
       }));
@@ -180,6 +208,7 @@ class ExcelService {
         'Stock Quantity': p.stockQuantity || 0,
         'Tax Percentage': p.taxPercentage || 0,
         'Description': p.description || '',
+        'Image URI': p.imageUri || '',
       }));
       const ws = XLSX.utils.json_to_sheet(rows);
       XLSX.utils.book_append_sheet(wb, ws, 'Products');
@@ -287,12 +316,17 @@ class ExcelService {
         throw new Error(`Sheet "${targetSheetName}" is empty.`);
       }
 
-      // Existing products from DB for duplicate barcode check
+      // Existing products from DB for duplicate barcode check (normalized across variants)
       const existingProducts = await database.get('products').query().fetch();
       const existingBarcodeMap = new Map();
       existingProducts.forEach(p => {
-        if (p.barcode && p.barcode.trim()) {
-          existingBarcodeMap.set(p.barcode.trim(), p);
+        const clean = sanitizeBarcode(p.barcode);
+        if (clean) {
+          getBarcodeVariants(clean).forEach(variant => {
+            if (!existingBarcodeMap.has(variant)) {
+              existingBarcodeMap.set(variant, p);
+            }
+          });
         }
       });
 
@@ -303,13 +337,35 @@ class ExcelService {
 
       rawRows.forEach((row, index) => {
         const rowNumber = index + 2; // +1 for header, +1 for 1-based indexing
-        const name = (row['Product Name'] || row['name'] || row['Name'] || '').toString().trim();
-        const barcode = (row['Barcode'] || row['barcode'] || row['Barcode'] || '').toString().trim();
-        const sellingPrice = Number(row['Selling Price'] || row['sellingPrice'] || row['Price'] || row['mrp'] || 0);
+        const name = (row['Product Name'] ?? row['name'] ?? row['Name'] ?? '').toString().trim();
+        const barcode = sanitizeBarcode(row['Barcode'] ?? row['barcode'] ?? '');
+
+        const rawSelling = row['Selling Price'] ?? row['sellingPrice'] ?? row['Price'] ?? row['MRP'] ?? row['mrp'];
+        const sellingPrice = parseFiniteNumber(rawSelling, 0);
+
+        const rawMrp = row['MRP'] ?? row['mrp'];
+        const hasMrp = rawMrp !== undefined && rawMrp !== null && rawMrp !== '';
+        const mrp = hasMrp ? parseFiniteNumber(rawMrp, sellingPrice) : sellingPrice;
+
+        const rawPurchase = row['Purchase Price'] ?? row['purchasePrice'];
+        const hasPurchasePrice = rawPurchase !== undefined && rawPurchase !== null && rawPurchase !== '';
+        const purchasePrice = hasPurchasePrice ? parseFiniteNumber(rawPurchase, 0) : 0;
+
+        const rawStock = row['Stock Quantity'] ?? row['stockQuantity'] ?? row['Stock'];
+        const hasStock = rawStock !== undefined && rawStock !== null && rawStock !== '';
+        const stockQuantity = hasStock ? parseFiniteNumber(rawStock, 0) : 0;
+
+        const rawTax = row['Tax Percentage'] ?? row['taxPercentage'];
+        const hasTax = rawTax !== undefined && rawTax !== null && rawTax !== '';
+        const taxPercentage = hasTax ? parseFiniteNumber(rawTax, 0) : 0;
 
         const errors = [];
         if (!name) errors.push('Missing Product Name');
-        if (isNaN(sellingPrice) || sellingPrice < 0) errors.push('Invalid Selling Price');
+        if (!Number.isFinite(sellingPrice) || sellingPrice < 0) errors.push('Invalid Selling Price');
+        if (!Number.isFinite(mrp) || mrp < 0) errors.push('Invalid MRP');
+        if (!Number.isFinite(purchasePrice) || purchasePrice < 0) errors.push('Invalid Purchase Price');
+        if (!Number.isFinite(stockQuantity) || stockQuantity < 0) errors.push('Invalid Stock Quantity');
+        if (!Number.isFinite(taxPercentage) || taxPercentage < 0) errors.push('Invalid Tax Percentage');
 
         if (errors.length > 0) {
           invalidRows.push({
@@ -324,20 +380,26 @@ class ExcelService {
           rowNumber,
           barcode,
           name,
-          brand: (row['Brand'] || row['brand'] || '').toString().trim(),
-          category: (row['Category'] || row['category'] || 'General').toString().trim(),
-          unit: (row['Unit'] || row['unit'] || 'pcs').toString().trim(),
-          mrp: Number(row['MRP'] || row['mrp'] || sellingPrice) || 0,
-          sellingPrice: sellingPrice,
-          purchasePrice: Number(row['Purchase Price'] || row['purchasePrice'] || 0) || 0,
-          stockQuantity: Number(row['Stock Quantity'] || row['stockQuantity'] || row['Stock'] || 0) || 0,
-          taxPercentage: Number(row['Tax Percentage'] || row['taxPercentage'] || 0) || 0,
-          description: (row['Description'] || row['description'] || '').toString().trim(),
+          brand: (row['Brand'] ?? row['brand'] ?? '').toString().trim(),
+          category: (row['Category'] ?? row['category'] ?? 'General').toString().trim() || 'General',
+          unit: (row['Unit'] ?? row['unit'] ?? 'pcs').toString().trim() || 'pcs',
+          mrp,
+          sellingPrice,
+          purchasePrice,
+          stockQuantity,
+          taxPercentage,
+          hasMrp,
+          hasPurchasePrice,
+          hasStock,
+          hasTax,
+          description: (row['Description'] ?? row['description'] ?? '').toString().trim(),
+          imageUri: (row['Image URI'] ?? row['imageUri'] ?? '').toString().trim(),
         };
 
         // Check if barcode already exists in DB or repeated in same file
         if (barcode) {
-          if (seenBarcodesInFile.has(barcode)) {
+          const variants = getBarcodeVariants(barcode);
+          if (variants.some(v => seenBarcodesInFile.has(v))) {
             duplicateBarcodeRows.push({
               ...normalizedRow,
               duplicateType: 'file_duplicate',
@@ -345,14 +407,15 @@ class ExcelService {
             });
             return;
           }
-          seenBarcodesInFile.add(barcode);
+          variants.forEach(v => seenBarcodesInFile.add(v));
 
-          if (existingBarcodeMap.has(barcode)) {
+          const existingMatch = variants.map(v => existingBarcodeMap.get(v)).find(Boolean);
+          if (existingMatch) {
             duplicateBarcodeRows.push({
               ...normalizedRow,
               duplicateType: 'db_duplicate',
-              existingProduct: existingBarcodeMap.get(barcode),
-              reason: `Barcode "${barcode}" already belongs to "${existingBarcodeMap.get(barcode).name}"`,
+              existingProduct: existingMatch,
+              reason: `Barcode "${barcode}" already belongs to "${existingMatch.name}"`,
             });
             return;
           }
@@ -379,7 +442,7 @@ class ExcelService {
   }
 
   // 6. EXECUTE PRODUCT IMPORT (with duplicate handling strategy: 'skip' | 'update' | 'new')
-  async executeProductImport({ validRows, duplicateRows, duplicateHandling = 'skip' }) {
+  async executeProductImport({ validRows = [], duplicateRows = [], duplicateHandling = 'skip' }) {
     let imported = 0;
     let updated = 0;
     let skipped = 0;
@@ -387,75 +450,77 @@ class ExcelService {
 
     await database.write(async () => {
       const productsCollection = database.get('products');
+      const batchOps = [];
 
       // 1. Process valid new rows
       for (const row of validRows) {
-        try {
-          await productsCollection.create(p => {
+        batchOps.push(
+          productsCollection.prepareCreate(p => {
             p.barcode = row.barcode || '';
             p.name = row.name;
             p.brand = row.brand || '';
             p.category = row.category || 'General';
             p.unit = row.unit || 'pcs';
-            p.mrp = row.mrp || 0;
-            p.sellingPrice = row.sellingPrice || 0;
-            p.purchasePrice = row.purchasePrice || 0;
-            p.stockQuantity = row.stockQuantity || 0;
-            p.taxPercentage = row.taxPercentage || 0;
+            p.mrp = row.mrp ?? 0;
+            p.sellingPrice = row.sellingPrice ?? 0;
+            p.purchasePrice = row.purchasePrice ?? 0;
+            p.stockQuantity = row.stockQuantity ?? 0;
+            p.taxPercentage = row.taxPercentage ?? 0;
             p.description = row.description || '';
-          });
-          imported++;
-        } catch (e) {
-          console.error(`Failed to import row ${row.rowNumber}:`, e);
-          failed++;
-        }
+            p.imageUri = row.imageUri || '';
+          })
+        );
+        imported++;
       }
 
       // 2. Process duplicate rows according to selected policy
       for (const row of duplicateRows) {
         if (duplicateHandling === 'skip') {
           skipped++;
-        } else if (duplicateHandling === 'update' && row.existingProduct) {
-          try {
-            await row.existingProduct.update(p => {
-              if (row.name) p.name = row.name;
-              if (row.brand) p.brand = row.brand;
-              if (row.category) p.category = row.category;
-              if (row.unit) p.unit = row.unit;
-              p.mrp = row.mrp || p.mrp;
-              p.sellingPrice = row.sellingPrice || p.sellingPrice;
-              p.purchasePrice = row.purchasePrice || p.purchasePrice;
-              p.stockQuantity = row.stockQuantity !== undefined ? row.stockQuantity : p.stockQuantity;
-              p.taxPercentage = row.taxPercentage !== undefined ? row.taxPercentage : p.taxPercentage;
-              if (row.description) p.description = row.description;
-            });
+        } else if (duplicateHandling === 'update') {
+          if (row.existingProduct) {
+            batchOps.push(
+              row.existingProduct.prepareUpdate(p => {
+                if (row.name) p.name = row.name;
+                if (row.brand) p.brand = row.brand;
+                if (row.category) p.category = row.category;
+                if (row.unit) p.unit = row.unit;
+                if (row.hasMrp) p.mrp = row.mrp;
+                p.sellingPrice = row.sellingPrice;
+                if (row.hasPurchasePrice) p.purchasePrice = row.purchasePrice;
+                if (row.hasStock) p.stockQuantity = row.stockQuantity;
+                if (row.hasTax) p.taxPercentage = row.taxPercentage;
+                if (row.description) p.description = row.description;
+                if (row.imageUri) p.imageUri = row.imageUri;
+              })
+            );
             updated++;
-          } catch (e) {
-            console.error(`Failed to update duplicate row ${row.rowNumber}:`, e);
-            failed++;
+          } else {
+            skipped++;
           }
         } else if (duplicateHandling === 'new') {
-          // Import as new product without barcode
-          try {
-            await productsCollection.create(p => {
-              p.barcode = ''; // Cleared to prevent barcode collision
+          batchOps.push(
+            productsCollection.prepareCreate(p => {
+              p.barcode = '';
               p.name = `${row.name} (Imported)`;
               p.brand = row.brand || '';
               p.category = row.category || 'General';
               p.unit = row.unit || 'pcs';
-              p.mrp = row.mrp || 0;
-              p.sellingPrice = row.sellingPrice || 0;
-              p.purchasePrice = row.purchasePrice || 0;
-              p.stockQuantity = row.stockQuantity || 0;
-              p.taxPercentage = row.taxPercentage || 0;
+              p.mrp = row.mrp ?? 0;
+              p.sellingPrice = row.sellingPrice ?? 0;
+              p.purchasePrice = row.purchasePrice ?? 0;
+              p.stockQuantity = row.stockQuantity ?? 0;
+              p.taxPercentage = row.taxPercentage ?? 0;
               p.description = row.description || '';
-            });
-            imported++;
-          } catch (e) {
-            console.error(`Failed to import duplicate as new:`, e);
-            failed++;
-          }
+              p.imageUri = row.imageUri || '';
+            })
+          );
+          imported++;
         }
+      }
+
+      if (batchOps.length > 0) {
+        await database.batch(...batchOps);
       }
     });
 
@@ -468,19 +533,25 @@ class ExcelService {
     };
   }
 
-  // 7. FULL RESTORE (Safety backup first, then destructive restore)
+  // Validate workbook structure before destructive restore
+  async validateFullBackupWorkbook(filePath) {
+    const fileExists = await RNFS.exists(filePath);
+    if (!fileExists) {
+      throw new Error('Selected backup file could not be found.');
+    }
+    const base64 = await RNFS.readFile(filePath, 'base64');
+    const wb = XLSX.read(base64, { type: 'base64' });
+    if (!wb.Sheets['Products'] || !wb.Sheets['Bills']) {
+      throw new Error('Backup file must contain both "Products" and "Bills" sheets.');
+    }
+    return wb;
+  }
+
+  // 7. FULL RESTORE (Validate first, safety backup next, then atomic reset & batch restore)
   async restoreFullBackup(filePath) {
     try {
-      // Step 1: Create automatic safety backup before modifying
-      const safetyBackup = await this.exportFullBackup();
-
-      // Step 2: Read file
-      const base64 = await RNFS.readFile(filePath, 'base64');
-      const wb = XLSX.read(base64, { type: 'base64' });
-
-      if (!wb.Sheets['Products'] || !wb.Sheets['Bills']) {
-        throw new Error('Backup file must contain both "Products" and "Bills" sheets.');
-      }
+      // Step 1: Validate input workbook BEFORE creating safety backup or mutating DB
+      const wb = await this.validateFullBackupWorkbook(filePath);
 
       const productsRaw = XLSX.utils.sheet_to_json(wb.Sheets['Products'] || {});
       const billsRaw = XLSX.utils.sheet_to_json(wb.Sheets['Bills'] || {});
@@ -488,110 +559,177 @@ class ExcelService {
       const inventoryRaw = XLSX.utils.sheet_to_json(wb.Sheets['Inventory'] || {});
       const settingsRaw = XLSX.utils.sheet_to_json(wb.Sheets['Settings'] || {});
 
-      // Step 3: Transactional restore
+      // Step 2: Create automatic safety backup before modifying
+      const safetyBackup = await this.exportFullBackup();
+
+      // Deduplicate IDs & setting keys in memory before resetting DB
+      const seenProductIds = new Set();
+      const seenBillIds = new Set();
+      const seenBillItemIds = new Set();
+      const seenMovementIds = new Set();
+      const settingsMap = new Map();
+
+      for (const row of settingsRaw) {
+        const key = row['Setting Key'];
+        const val = row['Setting Value'];
+        if (key !== undefined && key !== null && String(key).trim() !== '' && val !== undefined) {
+          settingsMap.set(String(key).trim(), val);
+        }
+      }
+
+      // Step 3: Atomic reset + batch restore inside a single writer (no nested database.write)
       await database.write(async () => {
-        // Clear current data safely
-        const oldProducts = await database.get('products').query().fetch();
-        for (const p of oldProducts) await p.destroyPermanently();
+        await database.unsafeResetDatabase();
 
-        const oldBills = await database.get('bills').query().fetch();
-        for (const b of oldBills) await b.destroyPermanently();
-
-        const oldBillItems = await database.get('bill_items').query().fetch();
-        for (const bi of oldBillItems) await bi.destroyPermanently();
-
-        const oldMovements = await database.get('inventory_movements').query().fetch();
-        for (const m of oldMovements) await m.destroyPermanently();
-
-        // Restore Products
         const productsCol = database.get('products');
-        for (const row of productsRaw) {
-          await productsCol.create(p => {
-            if (row['Product ID']) p._raw.id = row['Product ID'];
-            p.barcode = (row['Barcode'] || '').toString();
-            p.name = (row['Product Name'] || '').toString();
-            p.brand = (row['Brand'] || '').toString();
-            p.category = (row['Category'] || 'General').toString();
-            p.unit = (row['Unit'] || 'pcs').toString();
-            p.mrp = Number(row['MRP']) || 0;
-            p.sellingPrice = Number(row['Selling Price']) || 0;
-            p.purchasePrice = Number(row['Purchase Price']) || 0;
-            p.stockQuantity = Number(row['Stock Quantity']) || 0;
-            p.taxPercentage = Number(row['Tax Percentage']) || 0;
-            p.description = (row['Description'] || '').toString();
-          });
-        }
-
-        // Restore Bills
         const billsCol = database.get('bills');
-        for (const row of billsRaw) {
-          await billsCol.create(b => {
-            if (row['Bill ID']) b._raw.id = row['Bill ID'];
-            b.billNumber = (row['Bill Number'] || '').toString();
-            b.customerName = (row['Customer'] || '').toString();
-            b.subtotal = Number(row['Subtotal']) || 0;
-            b.billDiscount = Number(row['Discount']) || 0;
-            b.taxTotal = Number(row['Tax']) || 0;
-            b.finalAmount = Number(row['Total']) || 0;
-            b.paymentMethod = (row['Payment Method'] || 'cash').toString();
-            b.paymentStatus = (row['Status'] || 'paid').toString();
-            if (row['Date']) b._raw.created_at = new Date(row['Date']).getTime();
-          });
-        }
-
-        // Restore Bill Items
         const billItemsCol = database.get('bill_items');
-        for (const row of billItemsRaw) {
-          await billItemsCol.create(bi => {
-            if (row['Bill Item ID']) bi._raw.id = row['Bill Item ID'];
-            bi.billId = (row['Bill ID'] || '').toString();
-            bi.productId = (row['Product ID'] || '').toString();
-            bi.barcode = (row['Barcode'] || '').toString();
-            bi.productName = (row['Product Name'] || '').toString();
-            bi.unitPrice = Number(row['Unit Price']) || 0;
-            bi.quantity = Number(row['Quantity']) || 0;
-            bi.discount = Number(row['Discount']) || 0;
-            bi.taxAmount = Number(row['Tax']) || 0;
-            bi.total = Number(row['Total']) || 0;
-          });
-        }
-
-        // Restore Inventory Movements
         const movementsCol = database.get('inventory_movements');
-        for (const row of inventoryRaw) {
-          await movementsCol.create(m => {
-            if (row['Movement ID']) m._raw.id = row['Movement ID'];
-            m.productId = (row['Product ID'] || '').toString();
-            m.barcode = (row['Barcode'] || '').toString();
-            m.productName = (row['Product Name'] || '').toString();
-            m.movementType = (row['Movement Type'] || '').toString();
-            m.quantity = Number(row['Quantity']) || 0;
-            m.remarks = (row['Remarks'] || '').toString();
-            if (row['Date']) m._raw.created_at = new Date(row['Date']).getTime();
-          });
+        const settingsCol = database.get('settings');
+
+        const batchOps = [];
+
+        for (const row of productsRaw) {
+          const rawId = row['Product ID'] ? String(row['Product ID']).trim() : '';
+          if (rawId && seenProductIds.has(rawId)) continue;
+          if (rawId) seenProductIds.add(rawId);
+
+          batchOps.push(
+            productsCol.prepareCreate(p => {
+              if (rawId) p._raw.id = rawId;
+              p.barcode = sanitizeBarcode(row['Barcode'] ?? '');
+              p.name = (row['Product Name'] ?? '').toString().trim() || 'Unnamed Product';
+              p.brand = (row['Brand'] ?? '').toString().trim();
+              p.category = (row['Category'] ?? 'General').toString().trim() || 'General';
+              p.unit = (row['Unit'] ?? 'pcs').toString().trim() || 'pcs';
+              p.mrp = parseFiniteNumber(row['MRP'], 0) || 0;
+              p.sellingPrice = parseFiniteNumber(row['Selling Price'], 0) || 0;
+              p.purchasePrice = parseFiniteNumber(row['Purchase Price'], 0) || 0;
+              p.stockQuantity = parseFiniteNumber(row['Stock Quantity'], 0) || 0;
+              p.taxPercentage = parseFiniteNumber(row['Tax Percentage'], 0) || 0;
+              p.description = (row['Description'] ?? '').toString();
+              p.imageUri = (row['Image URI'] ?? row['imageUri'] ?? '').toString().trim();
+              if (row['Created At']) p._raw.created_at = parseTimestamp(row['Created At']);
+              if (row['Updated At']) p._raw.updated_at = parseTimestamp(row['Updated At']);
+            })
+          );
         }
 
-        // Restore Settings
-        if (settingsRaw.length > 0) {
-          for (const row of settingsRaw) {
-            const key = row['Setting Key'];
-            const val = row['Setting Value'];
-            if (key && val) {
-              try {
-                await settingsService.setSetting(key, JSON.parse(val));
-              } catch (_) {
-                await settingsService.setSetting(key, val);
-              }
+        for (const row of billsRaw) {
+          const rawId = row['Bill ID'] ? String(row['Bill ID']).trim() : '';
+          if (rawId && seenBillIds.has(rawId)) continue;
+          if (rawId) seenBillIds.add(rawId);
+
+          const legacyCustomer = (row['Customer'] ?? '').toString();
+          const hasExplicitCustomerName =
+            row['Customer Name'] !== undefined || row['Customer Phone'] !== undefined;
+          const customerName = hasExplicitCustomerName
+            ? (row['Customer Name'] ?? '').toString()
+            : legacyCustomer;
+          const hasSplitDiscounts =
+            row['Item Discount'] !== undefined || row['Bill Discount'] !== undefined;
+
+          batchOps.push(
+            billsCol.prepareCreate(b => {
+              if (rawId) b._raw.id = rawId;
+              b.billNumber = (row['Bill Number'] ?? '').toString();
+              b.customerName = customerName;
+              b.customerPhone = (row['Customer Phone'] ?? '').toString();
+              b.customerAddress = (row['Customer Address'] ?? '').toString();
+              b.subtotal = parseFiniteNumber(row['Subtotal'], 0) || 0;
+              b.itemDiscountTotal = hasSplitDiscounts
+                ? parseFiniteNumber(row['Item Discount'], 0) || 0
+                : 0;
+              b.billDiscount = hasSplitDiscounts
+                ? parseFiniteNumber(row['Bill Discount'], 0) || 0
+                : parseFiniteNumber(row['Discount'], 0) || 0;
+              b.taxTotal = parseFiniteNumber(row['Tax'], 0) || 0;
+              b.finalAmount = parseFiniteNumber(row['Total'], 0) || 0;
+              b.paymentMethod = (row['Payment Method'] ?? 'cash').toString();
+              b.paymentStatus = (row['Status'] ?? 'paid').toString();
+              b.notes = (row['Notes'] ?? '').toString();
+              if (row['Date']) b._raw.created_at = parseTimestamp(row['Date']);
+            })
+          );
+        }
+
+        for (const row of billItemsRaw) {
+          const rawId = row['Bill Item ID'] ? String(row['Bill Item ID']).trim() : '';
+          if (rawId && seenBillItemIds.has(rawId)) continue;
+          if (rawId) seenBillItemIds.add(rawId);
+
+          batchOps.push(
+            billItemsCol.prepareCreate(bi => {
+              if (rawId) bi._raw.id = rawId;
+              bi.billId = (row['Bill ID'] ?? '').toString();
+              bi.productId = (row['Product ID'] ?? '').toString();
+              bi.barcode = (row['Barcode'] ?? '').toString();
+              bi.productName = (row['Product Name'] ?? '').toString();
+              bi.unit = (row['Unit'] ?? 'pcs').toString() || 'pcs';
+              bi.unitPrice = parseFiniteNumber(row['Unit Price'], 0) || 0;
+              bi.purchasePrice = parseFiniteNumber(row['Purchase Price'], 0) || 0;
+              bi.quantity = parseFiniteNumber(row['Quantity'], 0) || 0;
+              bi.discount = parseFiniteNumber(row['Discount'], 0) || 0;
+              bi.taxPercentage = parseFiniteNumber(row['Tax Percentage'], 0) || 0;
+              bi.taxAmount = parseFiniteNumber(row['Tax'], 0) || 0;
+              bi.total = parseFiniteNumber(row['Total'], 0) || 0;
+            })
+          );
+        }
+
+        for (const row of inventoryRaw) {
+          const rawId = row['Movement ID'] ? String(row['Movement ID']).trim() : '';
+          if (rawId && seenMovementIds.has(rawId)) continue;
+          if (rawId) seenMovementIds.add(rawId);
+
+          batchOps.push(
+            movementsCol.prepareCreate(m => {
+              if (rawId) m._raw.id = rawId;
+              m.productId = (row['Product ID'] ?? '').toString();
+              m.barcode = (row['Barcode'] ?? '').toString();
+              m.productName = (row['Product Name'] ?? '').toString();
+              m.movementType = (row['Movement Type'] ?? '').toString();
+              m.quantity = parseFiniteNumber(row['Quantity'], 0) || 0;
+              m.previousStock = parseFiniteNumber(row['Previous Stock'], 0) || 0;
+              m.newStock = parseFiniteNumber(row['New Stock'], 0) || 0;
+              m.referenceId = (row['Reference ID'] ?? '').toString();
+              m.remarks = (row['Remarks'] ?? '').toString();
+              if (row['Date']) m._raw.created_at = parseTimestamp(row['Date']);
+            })
+          );
+        }
+
+        for (const [key, val] of settingsMap.entries()) {
+          let serializedValue;
+          try {
+            if (typeof val === 'string') {
+              JSON.parse(val);
+              serializedValue = val;
+            } else {
+              serializedValue = JSON.stringify(val);
             }
+          } catch (_) {
+            serializedValue = JSON.stringify(val);
           }
+
+          batchOps.push(
+            settingsCol.prepareCreate(record => {
+              record.key = key;
+              record.value = serializedValue;
+            })
+          );
+        }
+
+        if (batchOps.length > 0) {
+          await database.batch(...batchOps);
         }
       });
 
       return {
         success: true,
         safetyBackupFilename: safetyBackup.filename,
-        productsCount: productsRaw.length,
-        billsCount: billsRaw.length,
+        productsCount: seenProductIds.size || productsRaw.length,
+        billsCount: seenBillIds.size || billsRaw.length,
       };
     } catch (error) {
       console.error('Restore error:', error);

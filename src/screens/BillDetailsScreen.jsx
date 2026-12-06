@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import {
   View,
   Text,
@@ -7,17 +7,19 @@ import {
   TouchableOpacity,
   SafeAreaView,
   Alert,
+  ActivityIndicator,
 } from 'react-native';
 import {
   ArrowLeft,
   Printer,
   Share2,
   XCircle,
-  User,
-  Receipt,
+  ReceiptIndianRupee,
+  Check,
+  RotateCcw,
 } from 'lucide-react-native';
-import { colors, spacing, radii, typography, shadows } from '../theme';
-import { Card, Button, Badge, EmptyState, BillDetailsShimmer } from '../components/common';
+import { colors, spacing, radii, typography, shadows, fonts } from '../theme';
+import { EmptyState, BillDetailsShimmer } from '../components/common';
 import { billingService } from '../services/billingService';
 import { pdfService } from '../services/pdfService';
 import { settingsService } from '../services/settingsService';
@@ -32,11 +34,22 @@ export const BillDetailsScreen = ({ route, navigation }) => {
   const [loading, setLoading] = useState(true);
   const [printing, setPrinting] = useState(false);
   const [sharing, setSharing] = useState(false);
+  const [cancelling, setCancelling] = useState(false);
+  const isMountedRef = useRef(true);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
 
   const loadBillDetails = useCallback(async () => {
     if (!billId) {
-      setBillData(null);
-      setLoading(false);
+      if (isMountedRef.current) {
+        setBillData(null);
+        setLoading(false);
+      }
       return;
     }
 
@@ -46,12 +59,17 @@ export const BillDetailsScreen = ({ route, navigation }) => {
         billingService.getBillWithItems(billId),
         settingsService.getShopDetails(),
       ]);
+      if (!isMountedRef.current) {
+        return;
+      }
       setBillData(details);
       setShopDetails(shop || {});
     } catch (err) {
       console.error('Error loading bill details:', err);
     } finally {
-      setLoading(false);
+      if (isMountedRef.current) {
+        setLoading(false);
+      }
     }
   }, [billId]);
 
@@ -96,9 +114,13 @@ export const BillDetailsScreen = ({ route, navigation }) => {
       });
     } catch (e) {
       console.error('Print error:', e);
-      Alert.alert(t('billDetails.printFailedTitle'), e.message || t('billDetails.printFailedMsg'));
+      if (isMountedRef.current) {
+        Alert.alert(t('billDetails.printFailedTitle'), e.message || t('billDetails.printFailedMsg'));
+      }
     } finally {
-      setPrinting(false);
+      if (isMountedRef.current) {
+        setPrinting(false);
+      }
     }
   };
 
@@ -129,36 +151,54 @@ export const BillDetailsScreen = ({ route, navigation }) => {
       });
     } catch (e) {
       console.error('Share error:', e);
-      Alert.alert(t('billDetails.shareFailedTitle'), e.message || t('billDetails.shareFailedMsg'));
+      if (isMountedRef.current) {
+        Alert.alert(t('billDetails.shareFailedTitle'), e.message || t('billDetails.shareFailedMsg'));
+      }
     } finally {
-      setSharing(false);
+      if (isMountedRef.current) {
+        setSharing(false);
+      }
     }
   };
 
   const handleCancelBill = () => {
-    if (!bill) {
+    if (!bill || cancelling) {
       return;
     }
     Alert.alert(
-      t('billDetails.cancelTitle'),
-      t('billDetails.cancelMsg', { billNumber: bill.billNumber }),
+      t('billDetails.returnTitle'),
+      t('billDetails.returnMsg', { billNumber: bill.billNumber }),
       [
         { text: t('common.back'), style: 'cancel' },
         {
-          text: t('billDetails.confirmCancel'),
+          text: t('billDetails.confirmReturn'),
           style: 'destructive',
           onPress: async () => {
             try {
-              await billingService.cancelBill(bill.id, t('billDetails.cancelReasonDefault'));
-              await loadBillDetails();
+              setCancelling(true);
+              await billingService.returnAndDeleteBill(bill.id);
+              if (isMountedRef.current) {
+                navigation.goBack();
+              }
             } catch (err) {
-              Alert.alert(t('common.error'), err.message || t('billDetails.cancelErr'));
+              if (isMountedRef.current) {
+                Alert.alert(t('common.error'), err.message || t('billDetails.returnErr'));
+              }
+            } finally {
+              if (isMountedRef.current) {
+                setCancelling(false);
+              }
             }
           },
         },
       ]
     );
   };
+
+  const totalDiscount =
+    (Number(bill?.itemDiscountTotal) || 0) + (Number(bill?.billDiscount) || 0);
+  const taxTotalAmount = Number(bill?.taxTotal) || 0;
+  const itemCountLabel = `${items.length} ${items.length === 1 ? t('common.item') : t('common.items')}`;
 
   return (
     <SafeAreaView style={styles.safeArea}>
@@ -169,17 +209,51 @@ export const BillDetailsScreen = ({ route, navigation }) => {
           style={styles.backButton}
           hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
         >
-          <ArrowLeft size={22} color={colors.text} />
+          <ArrowLeft size={20} color={colors.text} />
         </TouchableOpacity>
 
-        <View style={styles.headerTextWrap}>
-          <Text style={styles.headerTitle}>
-            {bill ? bill.billNumber : t('billDetails.invoiceDetails')}
-          </Text>
-          {formattedTimestamp ? (
-            <Text style={styles.headerSubtitle}>{formattedTimestamp}</Text>
-          ) : null}
+        <View style={styles.headerTitleWrap}>
+          {bill ? (
+            bill.customerName ? (
+              <>
+                <Text style={styles.headerTitle} numberOfLines={1}>
+                  {bill.customerName}
+                </Text>
+                <Text style={styles.headerSubtitle} numberOfLines={1}>
+                  {bill.billNumber}
+                </Text>
+              </>
+            ) : (
+              <Text style={styles.headerTitle} numberOfLines={1}>
+                {bill.billNumber}
+              </Text>
+            )
+          ) : (
+            <Text style={styles.headerTitle} numberOfLines={1}>
+              {t('billDetails.invoiceDetails')}
+            </Text>
+          )}
         </View>
+
+        {bill ? (
+          <View style={[styles.statusPill, isCancelled ? styles.statusPillCancelled : styles.statusPillPaid]}>
+            {isCancelled ? (
+              <XCircle size={13} color={colors.danger} />
+            ) : (
+              <Check size={14} color={colors.primary} strokeWidth={2.6} />
+            )}
+            <Text
+              style={[
+                styles.statusPillText,
+                isCancelled ? styles.statusPillTextCancelled : styles.statusPillTextPaid,
+              ]}
+            >
+              {isCancelled ? t('billDetails.cancelledShort') : t('billDetails.paidShort')}
+            </Text>
+          </View>
+        ) : (
+          <View style={styles.headerRightSpacer} />
+        )}
       </View>
 
       {loading ? (
@@ -189,7 +263,7 @@ export const BillDetailsScreen = ({ route, navigation }) => {
       ) : !bill ? (
         <View style={styles.centerContainer}>
           <EmptyState
-            icon={<Receipt size={36} color={colors.primary} />}
+            icon={<ReceiptIndianRupee size={36} color={colors.primary} />}
             title={t('billDetails.notFoundTitle')}
             description={t('billDetails.notFoundDesc')}
             actionTitle={t('billDetails.goBack')}
@@ -197,50 +271,35 @@ export const BillDetailsScreen = ({ route, navigation }) => {
           />
         </View>
       ) : (
-        <>
+        <View style={styles.contentWrap}>
           <ScrollView
             style={styles.scroll}
             contentContainerStyle={styles.scrollContent}
             showsVerticalScrollIndicator={false}
           >
-            {/* Status Banner */}
-            <View style={styles.statusRow}>
-              <Badge
-                label={isCancelled ? t('billDetails.billCancelled') : t('billDetails.paidInvoice')}
-                variant={isCancelled ? 'danger' : 'success'}
-                size="md"
-              />
-              <Badge
-                label={translatePaymentMethod(bill.paymentMethod || 'cash')}
-                variant="neutral"
-                size="md"
-              />
+            {/* Top Date / Payment Metadata Card */}
+            <View style={[styles.metaCard, shadows.card]}>
+              <View style={styles.metaGridRow}>
+                <View style={styles.metaCol}>
+                  <Text style={styles.metaLabel}>{t('billDetails.dateLabel')}</Text>
+                  <Text style={styles.metaValue}>{formattedTimestamp || '-'}</Text>
+                </View>
+                <View style={styles.metaCol}>
+                  <Text style={styles.metaLabel}>{t('billDetails.paymentLabel')}</Text>
+                  <Text style={styles.metaValue}>
+                    {translatePaymentMethod(bill.paymentMethod || 'cash')}
+                  </Text>
+                </View>
+              </View>
             </View>
 
-            {/* Customer Information (if present) */}
-            {bill.customerName ? (
-              <Card style={styles.customerBox}>
-                <View style={styles.customerHeader}>
-                  <User size={14} color={colors.textSecondary} />
-                  <Text style={styles.customerHeaderTitle}>{t('billDetails.customer')}</Text>
-                </View>
-                <Text style={styles.customerNameText}>{bill.customerName}</Text>
-                {bill.customerPhone ? (
-                  <Text style={styles.customerSubText}>
-                    {t('billDetails.phoneLabel', { phone: bill.customerPhone })}
-                  </Text>
-                ) : null}
-                {bill.customerAddress ? (
-                  <Text style={styles.customerSubText}>{bill.customerAddress}</Text>
-                ) : null}
-              </Card>
-            ) : null}
+            {/* Unified Receipt Card: Items + Totals + Total Paid */}
+            <View style={[styles.receiptCard, shadows.card]}>
+              <View style={styles.receiptCardHeader}>
+                <Text style={styles.receiptCardTitle}>{t('billDetails.itemsTitle')}</Text>
+                <Text style={styles.receiptItemsCount}>{itemCountLabel}</Text>
+              </View>
 
-            {/* Billed Items Table */}
-            <Text style={styles.sectionHeader}>
-              {t('billDetails.itemsCount', { count: items.length })}
-            </Text>
-            <View style={[styles.itemsTable, shadows.card]}>
               {items.map((item, idx) => (
                 <View
                   key={item.id || idx}
@@ -249,15 +308,54 @@ export const BillDetailsScreen = ({ route, navigation }) => {
                   <View style={styles.itemInfoWrap}>
                     <Text style={styles.itemRowName}>{item.productName}</Text>
                     <Text style={styles.itemRowMeta}>
-                      {item.quantity} {translateUnit(item.unit || 'pcs')} × ₹{Number(item.unitPrice).toFixed(2)}
+                      {(Number(item.quantity) || 0)} {translateUnit(item.unit || 'pcs')} × ₹
+                      {(Number(item.unitPrice) || 0).toFixed(2)}
                       {item.discount > 0
-                        ? t('billDetails.discInline', { amount: Number(item.discount).toFixed(2) })
+                        ? t('billDetails.discInline', {
+                            amount: (Number(item.discount) || 0).toFixed(2),
+                          })
                         : ''}
                     </Text>
                   </View>
-                  <Text style={styles.itemRowTotal}>₹{Number(item.total).toFixed(2)}</Text>
+                  <Text style={styles.itemRowTotal}>₹{(Number(item.total) || 0).toFixed(2)}</Text>
                 </View>
               ))}
+
+              <View style={styles.dashedDivider} />
+
+              <View style={styles.summaryBreakdown}>
+                <View style={styles.summaryLine}>
+                  <Text style={styles.summaryLabel}>{t('common.subtotal')}</Text>
+                  <Text style={styles.summaryValue}>
+                    ₹{(Number(bill.subtotal) || 0).toFixed(2)}
+                  </Text>
+                </View>
+
+                <View style={styles.summaryLine}>
+                  <Text style={styles.summaryLabel}>{t('common.discount')}</Text>
+                  <Text
+                    style={[styles.summaryValue, totalDiscount > 0 && styles.discountValue]}
+                  >
+                    {totalDiscount > 0 ? `-₹${totalDiscount.toFixed(2)}` : '₹0.00'}
+                  </Text>
+                </View>
+
+                {taxTotalAmount > 0 && (
+                  <View style={styles.summaryLine}>
+                    <Text style={styles.summaryLabel}>{t('common.gstTax')}</Text>
+                    <Text style={styles.summaryValue}>+₹{taxTotalAmount.toFixed(2)}</Text>
+                  </View>
+                )}
+              </View>
+
+              <View style={styles.grandTotalRow}>
+                <Text style={styles.grandTotalLabel}>
+                  {isCancelled ? t('common.grandTotal') : t('billDetails.totalPaid')}
+                </Text>
+                <Text style={styles.grandTotalValue}>
+                  ₹{(Number(bill.finalAmount) || 0).toFixed(2)}
+                </Text>
+              </View>
             </View>
 
             {bill.notes ? (
@@ -268,81 +366,59 @@ export const BillDetailsScreen = ({ route, navigation }) => {
             ) : null}
           </ScrollView>
 
-          {/* Fixed Bottom Total Summary & Actions */}
-          <View style={[styles.bottomBar, shadows.modal]}>
-            <View style={styles.summaryBreakdown}>
-              <View style={styles.summaryLine}>
-                <Text style={styles.summaryLabel}>{t('common.subtotal')}</Text>
-                <Text style={styles.summaryValue}>₹{Number(bill.subtotal).toFixed(2)}</Text>
-              </View>
-
-              {bill.itemDiscountTotal > 0 && (
-                <View style={styles.summaryLine}>
-                  <Text style={styles.summaryLabel}>{t('common.itemDiscounts')}</Text>
-                  <Text style={[styles.summaryValue, styles.discountValue]}>
-                    -₹{Number(bill.itemDiscountTotal).toFixed(2)}
-                  </Text>
-                </View>
-              )}
-
-              {bill.billDiscount > 0 && (
-                <View style={styles.summaryLine}>
-                  <Text style={styles.summaryLabel}>{t('common.billDiscount')}</Text>
-                  <Text style={[styles.summaryValue, styles.discountValue]}>
-                    -₹{Number(bill.billDiscount).toFixed(2)}
-                  </Text>
-                </View>
-              )}
-
-              {bill.taxTotal > 0 && (
-                <View style={styles.summaryLine}>
-                  <Text style={styles.summaryLabel}>{t('common.gstTax')}</Text>
-                  <Text style={styles.summaryValue}>+₹{Number(bill.taxTotal).toFixed(2)}</Text>
-                </View>
-              )}
-
-              <View style={styles.grandTotalDivider} />
-
-              <View style={styles.grandTotalRow}>
-                <Text style={styles.grandTotalLabel}>{t('common.grandTotal')}</Text>
-                <Text style={styles.grandTotalValue}>₹{Number(bill.finalAmount).toFixed(2)}</Text>
-              </View>
-            </View>
-
+          {/* Floating Bottom Actions Card */}
+          <View style={[styles.bottomActionCard, shadows.modal]}>
             <View style={styles.primaryActionsRow}>
-              <Button
-                title={t('billDetails.printInvoice')}
-                onPress={handlePrint}
-                variant="secondary"
-                size="md"
-                icon={<Printer size={18} color={colors.primary} />}
-                loading={printing}
-                style={styles.primaryActionLeft}
-              />
-              <Button
-                title={t('billDetails.shareReceipt')}
+              <TouchableOpacity
+                style={[styles.shareBtn, (sharing || printing) && styles.btnDisabled]}
                 onPress={handleShare}
-                variant="outline"
-                size="md"
-                icon={<Share2 size={18} color={colors.text} />}
-                loading={sharing}
-                style={styles.primaryActionRight}
-              />
+                disabled={sharing || printing}
+                activeOpacity={0.85}
+              >
+                {sharing ? (
+                  <ActivityIndicator size="small" color={colors.textInverse} />
+                ) : (
+                  <Share2 size={17} color={colors.textInverse} />
+                )}
+                <Text style={styles.shareBtnText} numberOfLines={1}>
+                  {t('billDetails.shareReceipt')}
+                </Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                style={[styles.printBtn, (printing || sharing) && styles.btnDisabled]}
+                onPress={handlePrint}
+                disabled={printing || sharing}
+                activeOpacity={0.8}
+              >
+                {printing ? (
+                  <ActivityIndicator size="small" color={colors.text} />
+                ) : (
+                  <Printer size={17} color={colors.text} />
+                )}
+                <Text style={styles.printBtnText} numberOfLines={1}>
+                  {t('billDetails.printShort')}
+                </Text>
+              </TouchableOpacity>
             </View>
 
             {!isCancelled && (
-              <Button
-                title={t('billDetails.cancelBill')}
+              <TouchableOpacity
+                style={[styles.returnBtn, cancelling && styles.btnDisabled]}
                 onPress={handleCancelBill}
-                variant="outline"
-                size="sm"
-                icon={<XCircle size={16} color={colors.danger} />}
-                style={styles.cancelBillBtn}
-                textStyle={styles.cancelBillBtnText}
-              />
+                disabled={cancelling}
+                activeOpacity={0.8}
+              >
+                {cancelling ? (
+                  <ActivityIndicator size="small" color={colors.primary} />
+                ) : (
+                  <RotateCcw size={16} color={colors.primary} />
+                )}
+                <Text style={styles.returnBtnText}>{t('billDetails.returnItems')}</Text>
+              </TouchableOpacity>
             )}
           </View>
-        </>
+        </View>
       )}
     </SafeAreaView>
   );
@@ -356,34 +432,65 @@ const styles = StyleSheet.create({
   header: {
     flexDirection: 'row',
     alignItems: 'center',
+    justifyContent: 'space-between',
     backgroundColor: colors.background,
     paddingHorizontal: spacing.lg,
-    paddingVertical: spacing.md,
-    borderBottomWidth: 1,
-    borderBottomColor: '#DDF0E6',
+    paddingTop: spacing.md,
+    paddingBottom: spacing.sm,
   },
   backButton: {
-    width: 38,
-    height: 38,
-    borderRadius: radii.sm,
+    width: 40,
+    height: 40,
+    borderRadius: 20,
     backgroundColor: colors.surface,
     borderWidth: 1,
-    borderColor: '#DDF0E6',
+    borderColor: '#E1ECE6',
     alignItems: 'center',
     justifyContent: 'center',
     marginRight: spacing.md,
   },
-  headerTextWrap: {
+  headerTitleWrap: {
     flex: 1,
+    marginRight: spacing.sm,
   },
   headerTitle: {
-    ...typography.h3,
+    fontFamily: fonts.bold,
+    fontSize: 16,
     color: colors.text,
   },
   headerSubtitle: {
-    ...typography.caption,
+    fontFamily: fonts.medium,
+    fontSize: 12,
     color: colors.textSecondary,
-    marginTop: 2,
+    marginTop: 1,
+  },
+  headerRightSpacer: {
+    width: 72,
+  },
+  statusPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flexShrink: 0,
+    paddingHorizontal: spacing.md,
+    paddingVertical: 6,
+    borderRadius: radii.full,
+  },
+  statusPillPaid: {
+    backgroundColor: '#E3F5EB',
+  },
+  statusPillCancelled: {
+    backgroundColor: '#FEE2E2',
+  },
+  statusPillText: {
+    fontFamily: fonts.semiBold,
+    fontSize: 13,
+    marginLeft: 5,
+  },
+  statusPillTextPaid: {
+    color: colors.primary,
+  },
+  statusPillTextCancelled: {
+    color: colors.danger,
   },
   centerContainer: {
     flex: 1,
@@ -392,91 +499,148 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     padding: spacing.xl,
   },
-  loadingText: {
-    ...typography.body,
-    color: colors.textSecondary,
-    marginTop: spacing.md,
+  contentWrap: {
+    flex: 1,
+    backgroundColor: colors.background,
   },
   scroll: {
     flex: 1,
     backgroundColor: colors.background,
   },
   scrollContent: {
-    padding: spacing.lg,
-    paddingBottom: spacing.xl,
+    paddingHorizontal: spacing.lg,
+    paddingTop: spacing.sm,
+    paddingBottom: spacing.lg,
   },
-  statusRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
+  metaCard: {
+    backgroundColor: colors.surface,
+    borderRadius: 20,
+    borderWidth: 1,
+    borderColor: '#E4EFE9',
+    paddingHorizontal: spacing.lg,
+    paddingVertical: spacing.md + 2,
     marginBottom: spacing.md,
   },
-  customerBox: {
-    backgroundColor: colors.surface,
-    padding: spacing.md,
-    borderRadius: radii.md,
-    marginBottom: spacing.lg,
-  },
-  customerHeader: {
+  metaGridRow: {
     flexDirection: 'row',
-    alignItems: 'center',
+    alignItems: 'flex-start',
+  },
+  metaCol: {
+    flex: 1,
+    paddingRight: spacing.sm,
+  },
+  metaLabel: {
+    fontFamily: fonts.medium,
+    fontSize: 12,
+    color: colors.textSecondary,
     marginBottom: 4,
   },
-  customerHeaderTitle: {
-    ...typography.captionBold,
-    color: colors.textSecondary,
-    marginLeft: 4,
-  },
-  customerNameText: {
-    ...typography.bodyBold,
+  metaValue: {
+    fontFamily: fonts.bold,
+    fontSize: 14.5,
     color: colors.text,
   },
-  customerSubText: {
-    ...typography.caption,
-    color: colors.textSecondary,
-    marginTop: 2,
+  receiptCard: {
+    backgroundColor: colors.surface,
+    borderRadius: 24,
+    borderWidth: 1,
+    borderColor: '#E4EFE9',
+    paddingHorizontal: spacing.lg,
+    paddingTop: spacing.lg,
+    paddingBottom: spacing.lg + 2,
+    marginBottom: spacing.md,
   },
-  sectionHeader: {
-    ...typography.bodyBold,
-    color: colors.text,
+  receiptCardHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
     marginBottom: spacing.sm,
   },
-  itemsTable: {
-    backgroundColor: colors.surface,
-    borderWidth: 1,
-    borderColor: colors.borderLight,
-    borderRadius: radii.md,
-    marginBottom: spacing.md,
+  receiptCardTitle: {
+    fontFamily: fonts.bold,
+    fontSize: 16.5,
+    color: colors.text,
+  },
+  receiptItemsCount: {
+    fontFamily: fonts.medium,
+    fontSize: 13,
+    color: colors.textSecondary,
   },
   itemRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    padding: spacing.md,
+    paddingVertical: spacing.md,
     borderBottomWidth: 1,
-    borderBottomColor: colors.borderLight,
+    borderBottomColor: '#EFF5F2',
   },
   itemRowLast: {
     borderBottomWidth: 0,
   },
   itemInfoWrap: {
     flex: 1,
-    marginRight: spacing.sm,
+    marginRight: spacing.md,
   },
   itemRowName: {
-    ...typography.bodyBold,
+    fontFamily: fonts.bold,
+    fontSize: 15,
     color: colors.text,
-    fontSize: 14,
   },
   itemRowMeta: {
-    ...typography.caption,
+    fontFamily: fonts.regular,
+    fontSize: 12.5,
     color: colors.textSecondary,
-    marginTop: 2,
+    marginTop: 3,
   },
   itemRowTotal: {
-    ...typography.bodyBold,
-    color: colors.primary,
+    fontFamily: fonts.bold,
+    fontSize: 15.5,
+    color: colors.text,
+  },
+  dashedDivider: {
+    borderTopWidth: 1.5,
+    borderStyle: 'dashed',
+    borderColor: '#DCE5E0',
+    marginTop: spacing.xs,
+    marginBottom: spacing.md,
+  },
+  summaryBreakdown: {
+    marginBottom: spacing.md,
+  },
+  summaryLine: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginVertical: 4,
+  },
+  summaryLabel: {
+    fontFamily: fonts.regular,
+    fontSize: 13.5,
+    color: colors.textSecondary,
+  },
+  summaryValue: {
+    fontFamily: fonts.medium,
     fontSize: 14,
+    color: colors.textSecondary,
+  },
+  discountValue: {
+    color: colors.danger,
+  },
+  grandTotalRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginTop: spacing.xs,
+  },
+  grandTotalLabel: {
+    fontFamily: fonts.bold,
+    fontSize: 16,
+    color: colors.text,
+  },
+  grandTotalValue: {
+    fontFamily: fonts.extraBold,
+    fontSize: 23,
+    color: colors.primary,
   },
   notesBox: {
     padding: spacing.md,
@@ -493,73 +657,72 @@ const styles = StyleSheet.create({
     color: '#B45309',
     marginTop: 2,
   },
-  bottomBar: {
+  bottomActionCard: {
     backgroundColor: colors.surface,
-    paddingHorizontal: spacing.lg,
-    paddingTop: spacing.md,
-    paddingBottom: spacing.md,
-    borderTopWidth: 1,
-    borderTopColor: colors.borderLight,
-  },
-  summaryBreakdown: {
+    marginHorizontal: spacing.lg,
     marginBottom: spacing.md,
-  },
-  summaryLine: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginVertical: 2,
-  },
-  summaryLabel: {
-    ...typography.body,
-    color: colors.textSecondary,
-    fontSize: 13,
-  },
-  summaryValue: {
-    ...typography.bodyBold,
-    color: colors.text,
-    fontSize: 13,
-  },
-  discountValue: {
-    color: colors.danger,
-  },
-  grandTotalDivider: {
-    height: 1,
-    backgroundColor: colors.borderLight,
-    marginVertical: spacing.sm,
-  },
-  grandTotalRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-  },
-  grandTotalLabel: {
-    ...typography.h3,
-    color: colors.text,
-  },
-  grandTotalValue: {
-    ...typography.h2,
-    color: colors.primary,
+    marginTop: spacing.xs,
+    padding: spacing.md,
+    borderRadius: 24,
+    borderWidth: 1,
+    borderColor: '#E4EFE9',
   },
   primaryActionsRow: {
     flexDirection: 'row',
     alignItems: 'center',
   },
-  primaryActionLeft: {
+  shareBtn: {
+    flex: 1.25,
+    height: 48,
+    borderRadius: radii.full,
+    backgroundColor: colors.primary,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: spacing.md,
+    marginRight: spacing.sm + 2,
+  },
+  shareBtnText: {
+    fontFamily: fonts.bold,
+    fontSize: 14.5,
+    color: colors.textInverse,
+    marginLeft: spacing.sm,
+  },
+  printBtn: {
     flex: 1,
-    marginRight: spacing.sm,
+    height: 48,
+    borderRadius: radii.full,
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: '#DDE7E2',
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
     paddingHorizontal: spacing.md,
   },
-  primaryActionRight: {
-    flex: 1,
+  printBtnText: {
+    fontFamily: fonts.bold,
+    fontSize: 14.5,
+    color: colors.text,
+    marginLeft: spacing.sm,
+  },
+  returnBtn: {
+    height: 44,
+    borderRadius: radii.full,
+    backgroundColor: '#E8F7EF',
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginTop: spacing.sm + 2,
     paddingHorizontal: spacing.md,
   },
-  cancelBillBtn: {
-    marginTop: spacing.sm,
-    backgroundColor: '#FEF2F2',
-    borderColor: '#FECACA',
+  returnBtnText: {
+    fontFamily: fonts.bold,
+    fontSize: 14,
+    color: colors.primary,
+    marginLeft: spacing.sm,
   },
-  cancelBillBtnText: {
-    color: colors.danger,
+  btnDisabled: {
+    opacity: 0.65,
   },
 });

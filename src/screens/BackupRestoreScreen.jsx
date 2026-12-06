@@ -48,12 +48,21 @@ export const BackupRestoreScreen = ({ navigation }) => {
   }, []);
 
   const loadBackupInfo = async () => {
-    const info = await settingsService.getLastBackupInfo();
-    setBackupInfo(info);
+    try {
+      const info = await settingsService.getLastBackupInfo();
+      setBackupInfo(
+        info && typeof info === 'object'
+          ? info
+          : { date: null, filename: null, status: null }
+      );
+    } catch (err) {
+      console.warn('Failed to load backup info:', err);
+    }
   };
 
   // Helper for Exporting and Sharing
   const handleExport = async (type) => {
+    if (loadingAction) return;
     try {
       setLoadingAction(type);
       let result;
@@ -88,20 +97,33 @@ export const BackupRestoreScreen = ({ navigation }) => {
 
   // Document Picker for Excel Import
   const handlePickExcelFile = async (isForFullRestore = false) => {
+    if (loadingAction) return;
     try {
       const res = await DocumentPicker.pick({
         type: [types.xlsx, types.xls, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'],
         copyTo: 'cachesDirectory',
       });
 
-      const file = res[0];
-      const filePath = file.fileCopyUri || file.uri;
+      const file = Array.isArray(res) ? res[0] : res;
+      const rawFilePath = file?.fileCopyUri || file?.uri;
+      if (!rawFilePath) {
+        Alert.alert(t('backup.pickerErrTitle'), t('backup.pickerErrMsg'));
+        return;
+      }
 
-      // Normalize file path for android
-      const cleanPath = filePath.replace('file://', '');
+      const stripped = rawFilePath.startsWith('file://')
+        ? rawFilePath.replace(/^file:\/\//, '')
+        : rawFilePath;
+      let cleanPath = stripped;
+      try {
+        cleanPath = decodeURIComponent(stripped);
+      } catch (_) {}
+
       setSelectedFilePath(cleanPath);
 
       if (isForFullRestore) {
+        setLoadingAction('validating_restore');
+        await excelService.validateFullBackupWorkbook(cleanPath);
         setRestoreConfirmModal(true);
       } else {
         // Preview Product Import
@@ -188,13 +210,13 @@ export const BackupRestoreScreen = ({ navigation }) => {
         <View style={styles.metaRow}>
           <Text style={styles.metaLabel}>{t('backup.lastExported')}</Text>
           <Text style={styles.metaValue}>
-            {backupInfo.date
+            {backupInfo?.date
               ? new Date(backupInfo.date).toLocaleString('en-IN')
               : t('backup.neverBackedUp')}
           </Text>
         </View>
 
-        {backupInfo.filename ? (
+        {backupInfo?.filename ? (
           <View style={styles.metaRow}>
             <Text style={styles.metaLabel}>{t('backup.lastFile')}</Text>
             <Text style={styles.metaValue} numberOfLines={1}>
@@ -215,6 +237,7 @@ export const BackupRestoreScreen = ({ navigation }) => {
         size="lg"
         icon={<HardDriveDownload size={20} color={colors.textInverse} />}
         loading={loadingAction === 'full'}
+        disabled={Boolean(loadingAction)}
         style={styles.actionBtn}
       />
       <Text style={styles.btnHint}>{t('backup.exportFullHint')}</Text>
@@ -223,6 +246,7 @@ export const BackupRestoreScreen = ({ navigation }) => {
         <TouchableOpacity
           style={styles.exportSmallCard}
           onPress={() => handleExport('products')}
+          disabled={Boolean(loadingAction)}
         >
           <Package size={22} color={colors.primary} />
           <Text style={styles.exportSmallTitle}>{t('backup.productsOnly')}</Text>
@@ -232,6 +256,7 @@ export const BackupRestoreScreen = ({ navigation }) => {
         <TouchableOpacity
           style={styles.exportSmallCard}
           onPress={() => handleExport('sales')}
+          disabled={Boolean(loadingAction)}
         >
           <TrendingUp size={22} color={colors.primary} />
           <Text style={styles.exportSmallTitle}>{t('backup.salesReport')}</Text>
@@ -241,6 +266,7 @@ export const BackupRestoreScreen = ({ navigation }) => {
         <TouchableOpacity
           style={styles.exportSmallCard}
           onPress={() => handleExport('inventory')}
+          disabled={Boolean(loadingAction)}
         >
           <Boxes size={22} color={colors.primary} />
           <Text style={styles.exportSmallTitle}>{t('backup.stockReport')}</Text>
@@ -261,6 +287,7 @@ export const BackupRestoreScreen = ({ navigation }) => {
         size="lg"
         icon={<UploadCloud size={20} color={colors.primary} />}
         loading={loadingAction === 'preview_import'}
+        disabled={Boolean(loadingAction)}
         style={styles.actionBtn}
       />
       <Text style={styles.btnHint}>{t('backup.importProductsHint')}</Text>
@@ -271,6 +298,8 @@ export const BackupRestoreScreen = ({ navigation }) => {
         onPress={() => handlePickExcelFile(true)}
         variant="outline"
         size="lg"
+        loading={loadingAction === 'validating_restore' || loadingAction === 'executing_restore'}
+        disabled={Boolean(loadingAction)}
         icon={<RotateCcw size={20} color={colors.danger} />}
         style={[styles.actionBtn, { borderColor: colors.danger }]}
         textStyle={{ color: colors.danger }}

@@ -1,4 +1,4 @@
-import { database, Setting } from '../database';
+import { database } from '../database';
 import { Q } from '@nozbe/watermelondb';
 
 export const DEFAULT_SHOP_SETTINGS = {
@@ -42,21 +42,40 @@ class SettingsService {
     }
   }
 
+  async prepareSetSettingOps(key, value) {
+    const settingsCollection = database.get('settings');
+    const records = await settingsCollection.query(Q.where('key', key)).fetch();
+    const safeValue = value === undefined ? null : value;
+    const jsonString = JSON.stringify(safeValue);
+    const ops = [];
+
+    if (records.length > 0) {
+      ops.push(
+        records[0].prepareUpdate(record => {
+          record.value = jsonString;
+        })
+      );
+      // Clean up any duplicate rows for the same key
+      for (const dup of records.slice(1)) {
+        ops.push(dup.prepareDestroyPermanently());
+      }
+    } else {
+      ops.push(
+        settingsCollection.prepareCreate(record => {
+          record.key = key;
+          record.value = jsonString;
+        })
+      );
+    }
+    return ops;
+  }
+
   async setSetting(key, value) {
     try {
-      const settingsCollection = database.get('settings');
       await database.write(async () => {
-        const records = await settingsCollection.query(Q.where('key', key)).fetch();
-        const jsonString = JSON.stringify(value);
-        if (records.length > 0) {
-          await records[0].update(record => {
-            record.value = jsonString;
-          });
-        } else {
-          await settingsCollection.create(record => {
-            record.key = key;
-            record.value = jsonString;
-          });
+        const ops = await this.prepareSetSettingOps(key, value);
+        if (ops.length > 0) {
+          await database.batch(...ops);
         }
       });
       return true;

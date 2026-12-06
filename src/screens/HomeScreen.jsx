@@ -1,4 +1,4 @@
-import React, { useState, useCallback } from 'react';
+import React, { useState, useCallback, useEffect, useRef } from 'react';
 import {
   View,
   Text,
@@ -15,7 +15,7 @@ import {
   Bell,
   Plus,
   BadgePlus,
-  Receipt,
+  ReceiptIndianRupee,
   ChevronRight,
   Sparkles,
   CirclePause,
@@ -40,9 +40,18 @@ const formatRupeeAmount = value => {
 export const HomeScreen = ({ navigation }) => {
   const { t, translatePaymentMethod } = useTranslation();
   const [loading, setLoading] = useState(true);
+  const [demoLoading, setDemoLoading] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [shopName, setShopName] = useState('');
   const [pausedBillsCount, setPausedBillsCount] = useState(0);
+  const isMountedRef = useRef(true);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
   const [stats, setStats] = useState({
     todaySales: 0,
     todayCount: 0,
@@ -64,16 +73,19 @@ export const HomeScreen = ({ navigation }) => {
         settingsService.getShopDetails(),
         pausedBillsService.getPausedBills(),
       ]);
+      if (!isMountedRef.current) {
+        return;
+      }
       setStats(dashStats);
       setPausedBillsCount(pausedList.length);
-      if (shopDetails && shopDetails.name) {
-        setShopName(shopDetails.name);
-      }
+      setShopName(shopDetails?.name ? shopDetails.name : '');
     } catch (error) {
       console.error('Failed to load dashboard:', error);
     } finally {
-      setLoading(false);
-      setRefreshing(false);
+      if (isMountedRef.current) {
+        setLoading(false);
+        setRefreshing(false);
+      }
     }
   }, []);
 
@@ -90,13 +102,16 @@ export const HomeScreen = ({ navigation }) => {
 
   const handleLoadDemoData = async () => {
     try {
-      setLoading(true);
+      setDemoLoading(true);
       await productService.loadDemoProducts();
       await loadDashboardData();
     } catch (e) {
-      console.error(e);
+      console.error('Failed to load demo data:', e);
+      Alert.alert(t('common.error'), e?.message || t('settings.demoLoadFailed'));
     } finally {
-      setLoading(false);
+      if (isMountedRef.current) {
+        setDemoLoading(false);
+      }
     }
   };
 
@@ -202,6 +217,16 @@ export const HomeScreen = ({ navigation }) => {
       ? t('home.billsPillSingle')
       : t('home.billsPillPlural', { count: stats.todayCount });
 
+  const shopInitials = shopName.trim()
+    ? shopName
+        .trim()
+        .split(/\s+/)
+        .slice(0, 2)
+        .map(w => w[0])
+        .join('')
+        .toUpperCase()
+    : 'MJ';
+
   return (
     <SafeAreaView style={styles.safeArea}>
       <ScrollView
@@ -216,7 +241,7 @@ export const HomeScreen = ({ navigation }) => {
         <View style={styles.header}>
           <View style={styles.headerLeft}>
             <View style={styles.avatarCircle}>
-              <Text style={styles.avatarText}>MJ</Text>
+              <Text style={styles.avatarText}>{shopInitials}</Text>
             </View>
             <View style={styles.headerTextWrap}>
               <View style={styles.brandRow}>
@@ -385,7 +410,7 @@ export const HomeScreen = ({ navigation }) => {
               onPress={handleLoadDemoData}
               variant="secondary"
               size="sm"
-              loading={loading}
+              loading={demoLoading}
             />
           </Card>
         )}
@@ -404,7 +429,7 @@ export const HomeScreen = ({ navigation }) => {
 
         {stats.recentBills.length === 0 ? (
           <EmptyState
-            icon={<Receipt size={32} color={colors.primary} />}
+            icon={<ReceiptIndianRupee size={32} color={colors.primary} />}
             title={t('home.noSalesTitle')}
             description={t('home.noSalesDesc')}
             actionTitle={t('home.startNewBill')}

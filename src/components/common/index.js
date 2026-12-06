@@ -8,3 +8,4 @@ export * from './Header';
 export * from './Toast';
 export * from './SplashScreen';
 export * from './Shimmer';
+export * from './ErrorBoundary';

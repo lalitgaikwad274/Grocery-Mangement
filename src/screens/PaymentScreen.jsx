@@ -10,15 +10,16 @@ import {
   Platform,
   Alert,
   DeviceEventEmitter,
+  BackHandler,
 } from 'react-native';
 import {
   ArrowLeft,
   User,
   CreditCard,
-  Banknote,
+  IndianRupee,
   Smartphone,
   Layers,
-  Receipt,
+  ReceiptIndianRupee,
   CheckCircle2,
   QrCode,
   CirclePause,
@@ -29,10 +30,11 @@ import { billingService } from '../services/billingService';
 import { settingsService } from '../services/settingsService';
 import { pausedBillsService } from '../services/pausedBillsService';
 import { BillSuccessModal } from './BillSuccessModal';
+import { isValidPhoneNumber, sanitizePositiveDecimalInput } from '../utils/validation';
 import { useTranslation } from '../i18n';
 
 const PAYMENT_METHODS = [
-  { id: 'cash', icon: Banknote },
+  { id: 'cash', icon: IndianRupee },
   { id: 'upi', icon: Smartphone },
   { id: 'card', icon: CreditCard },
   { id: 'other', icon: Layers },
@@ -85,9 +87,11 @@ export const PaymentScreen = ({ route, navigation }) => {
     return translatePaymentMethod(paymentMethod || 'cash');
   }, [paymentMethod, translatePaymentMethod]);
 
-  const isCustomerInfoValid = Boolean(customerName.trim() && customerPhone.trim());
+  const isCustomerInfoValid = Boolean(
+    customerName.trim() && isValidPhoneNumber(customerPhone)
+  );
 
-  const handleGoBack = () => {
+  const handleGoBack = useCallback(() => {
     if (paymentCompleted) {
       navigation.navigate('MainTabs', { screen: 'Billing' });
       return;
@@ -107,7 +111,15 @@ export const PaymentScreen = ({ route, navigation }) => {
         },
       },
     });
-  };
+  }, [paymentCompleted, navigation, billDiscount, paymentMethod, customerName, customerPhone, customerAddress]);
+
+  useEffect(() => {
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      handleGoBack();
+      return true;
+    });
+    return () => sub.remove();
+  }, [handleGoBack]);
 
   const handleCompletePayment = async () => {
     if (paymentCompleted) {
@@ -156,28 +168,27 @@ export const PaymentScreen = ({ route, navigation }) => {
       return;
     }
 
-    await pausedBillsService.pauseBill({
-      cart,
-      billDiscount,
-      paymentMethod,
-      customer: {
-        name: customerName,
-        phone: customerPhone,
-        address: customerAddress,
-      },
-      totalAmount: billSummary.finalAmount,
-    });
+    try {
+      await pausedBillsService.pauseBill({
+        cart,
+        billDiscount,
+        paymentMethod,
+        customer: {
+          name: customerName,
+          phone: customerPhone,
+          address: customerAddress,
+        },
+        totalAmount: billSummary.finalAmount,
+      });
 
-    Alert.alert(t('billing.billPausedNoticeTitle'), t('billing.billPausedNoticeMsg'), [
-      {
-        text: t('common.ok'),
-        onPress: () =>
-          navigation.navigate('MainTabs', {
-            screen: 'Billing',
-            params: { startNewBill: Date.now() },
-          }),
-      },
-    ]);
+      navigation.navigate('MainTabs', {
+        screen: 'Billing',
+        params: { startNewBill: Date.now() },
+      });
+      Alert.alert(t('billing.billPausedNoticeTitle'), t('billing.billPausedNoticeMsg'));
+    } catch (err) {
+      Alert.alert(t('common.error'), err.message || 'Unable to pause bill');
+    }
   };
 
   const handleCloseSuccessModal = useCallback(() => {
@@ -235,7 +246,7 @@ export const PaymentScreen = ({ route, navigation }) => {
         {cart.length === 0 ? (
           <View style={styles.emptyWrap}>
             <EmptyState
-              icon={<Receipt size={36} color={colors.primary} />}
+              icon={<ReceiptIndianRupee size={36} color={colors.primary} />}
               title={t('payment.emptyTitle')}
               description={t('payment.emptyDesc')}
               actionTitle={t('payment.backToBilling')}
@@ -307,7 +318,7 @@ export const PaymentScreen = ({ route, navigation }) => {
                     <Input
                       placeholder="0"
                       value={billDiscount}
-                      onChangeText={setBillDiscount}
+                      onChangeText={val => setBillDiscount(sanitizePositiveDecimalInput(val))}
                       keyboardType="decimal-pad"
                       containerStyle={styles.billDiscountInputWrap}
                       style={styles.billDiscountInputBox}

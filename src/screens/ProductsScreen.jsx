@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import {
   View,
   Text,
@@ -24,6 +24,7 @@ import {
 import { colors, spacing, radii, typography, shadows, scaleToPixel } from '../theme';
 import { Card, Input, Button, Badge, EmptyState, ProductListShimmer } from '../components/common';
 import { productService } from '../services/productService';
+import { settingsService } from '../services/settingsService';
 import { useTranslation } from '../i18n';
 
 export const ProductsScreen = ({ route, navigation }) => {
@@ -34,50 +35,90 @@ export const ProductsScreen = ({ route, navigation }) => {
   const [searchQuery, setSearchQuery] = useState('');
   const [sortBy, setSortBy] = useState('name');
   const [showLowStockOnly, setShowLowStockOnly] = useState(false);
+  const [lowStockThreshold, setLowStockThreshold] = useState(5);
   const [loading, setLoading] = useState(true);
   const [failedImageUris, setFailedImageUris] = useState({});
+  const isMountedRef = useRef(true);
+  const loadSeqRef = useRef(0);
+  const prevSearchRef = useRef('');
 
   useEffect(() => {
-    if (route.params?.filter === 'low_stock') {
-      setShowLowStockOnly(true);
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    const params = route?.params;
+    if (!params) {
+      return;
     }
-    if (route.params?.openAddModal) {
+    if (params.filter === 'low_stock') {
+      setShowLowStockOnly(true);
+      navigation.setParams({ filter: undefined });
+    }
+    if (params.openAddModal) {
       navigation.setParams({ openAddModal: undefined });
       navigation.navigate('AddEditProduct');
     }
-  }, [route.params, navigation]);
+  }, [route?.params, navigation]);
 
   const loadData = useCallback(async () => {
+    const requestId = ++loadSeqRef.current;
     try {
       setLoading(true);
-      const [allProducts, allCategories] = await Promise.all([
+      const [allProducts, allCategories, invSettings] = await Promise.all([
         productService.getProducts({
           search: searchQuery,
           category: selectedCategory,
           sortBy: sortBy,
         }),
         productService.getCategories(),
+        settingsService.getInventorySettings(),
       ]);
+
+      if (!isMountedRef.current || requestId !== loadSeqRef.current) {
+        return;
+      }
+
+      const rawThreshold = invSettings?.lowStockThreshold;
+      const parsedThreshold =
+        rawThreshold !== undefined && rawThreshold !== null ? Number(rawThreshold) : 5;
+      const threshold =
+        Number.isFinite(parsedThreshold) && parsedThreshold >= 0 ? parsedThreshold : 5;
 
       let filtered = allProducts;
       if (showLowStockOnly) {
-        filtered = filtered.filter(p => (p.stockQuantity || 0) <= 5);
+        filtered = filtered.filter(p => (p.stockQuantity || 0) <= threshold);
       }
 
+      setLowStockThreshold(threshold);
       setProducts(filtered);
       setCategories(allCategories);
       setFailedImageUris({});
     } catch (error) {
       console.error('Failed to load products catalog:', error);
     } finally {
-      setLoading(false);
+      if (isMountedRef.current && requestId === loadSeqRef.current) {
+        setLoading(false);
+      }
     }
   }, [searchQuery, selectedCategory, sortBy, showLowStockOnly]);
 
   useFocusEffect(
     useCallback(() => {
-      loadData();
-    }, [loadData])
+      const searchChanged = prevSearchRef.current !== searchQuery;
+      prevSearchRef.current = searchQuery;
+      if (!searchChanged) {
+        loadData();
+        return undefined;
+      }
+      const timer = setTimeout(() => {
+        loadData();
+      }, 180);
+      return () => clearTimeout(timer);
+    }, [loadData, searchQuery])
   );
 
   const handleDeleteProduct = product => {
@@ -106,16 +147,19 @@ export const ProductsScreen = ({ route, navigation }) => {
     try {
       setLoading(true);
       await productService.loadDemoProducts();
-      loadData();
+      await loadData();
     } catch (e) {
-      console.error(e);
+      console.error('Failed to load demo products:', e);
+      Alert.alert(t('common.error'), e?.message || t('products.deleteErr'));
     } finally {
-      setLoading(false);
+      if (isMountedRef.current) {
+        setLoading(false);
+      }
     }
   };
 
   const renderProductItem = ({ item }) => {
-    const isLowStock = (item.stockQuantity || 0) <= 5;
+    const isLowStock = (item.stockQuantity || 0) <= lowStockThreshold;
     const hasDiscount = item.mrp && item.mrp > item.sellingPrice;
     const displayUnit = translateUnit(item.unit || 'pcs');
     const productImageUri = item.imageUri || item._raw?.image_uri || '';
@@ -165,10 +209,10 @@ export const ProductsScreen = ({ route, navigation }) => {
         {/* Pricing & Stock Details */}
         <View style={styles.cardBottomRow}>
           <View style={styles.priceContainer}>
-            <Text style={styles.sellingPrice}>₹{Number(item.sellingPrice).toFixed(2)}</Text>
+            <Text style={styles.sellingPrice}>₹{(Number(item.sellingPrice) || 0).toFixed(2)}</Text>
             {hasDiscount && (
               <Text style={styles.mrpPrice}>
-                {t('common.mrp')} ₹{Number(item.mrp).toFixed(2)}
+                {t('common.mrp')} ₹{(Number(item.mrp) || 0).toFixed(2)}
               </Text>
             )}
             <Text style={styles.unitText}>/ {displayUnit}</Text>
@@ -297,7 +341,16 @@ export const ProductsScreen = ({ route, navigation }) => {
                   }
                   onAction={
                     searchQuery
-                      ? () => navigation.navigate('AddEditProduct', { initialBarcode: searchQuery })
+                      ? () => {
+                          const trimmed = searchQuery.trim();
+                          const looksLikeBarcode = /^\d{4,}$/.test(trimmed);
+                          navigation.navigate(
+                            'AddEditProduct',
+                            looksLikeBarcode
+                              ? { initialBarcode: trimmed }
+                              : { initialName: trimmed }
+                          );
+                        }
                       : handleLoadDemo
                   }
                 />

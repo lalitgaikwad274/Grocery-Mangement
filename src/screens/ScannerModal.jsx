@@ -10,6 +10,8 @@ import {
   TextInput,
   Animated,
   StatusBar,
+  BackHandler,
+  Linking,
 } from 'react-native';
 import { Camera, CameraType } from 'react-native-camera-kit';
 import {
@@ -41,15 +43,26 @@ export const ScannerModal = ({
 }) => {
   const { t } = useTranslation();
   const [hasPermission, setHasPermission] = useState(false);
+  const [neverAskAgain, setNeverAskAgain] = useState(false);
+  const [cameraError, setCameraError] = useState('');
   const [torchMode, setTorchMode] = useState('off');
   const [zoom, setZoom] = useState(1.0);
   const [manualMode, setManualMode] = useState(false);
   const [manualBarcode, setManualBarcode] = useState('');
   const lastScannedTime = useRef(0);
   const lastScannedCode = useRef('');
+  const processingRef = useRef(false);
+  const isMountedRef = useRef(true);
   const laserAnim = useRef(new Animated.Value(0)).current;
 
   const isBillingScanner = Boolean(onSearchCatalog || onViewBill);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
 
   const checkCameraPermission = useCallback(async () => {
     if (Platform.OS === 'android') {
@@ -63,26 +76,75 @@ export const ScannerModal = ({
             buttonNegative: t('common.cancel'),
           }
         );
+        if (!isMountedRef.current) {
+          return;
+        }
         setHasPermission(granted === PermissionsAndroid.RESULTS.GRANTED);
+        setNeverAskAgain(granted === PermissionsAndroid.RESULTS.NEVER_ASK_AGAIN);
       } catch (err) {
         console.warn('Camera permission check error:', err);
-        setHasPermission(false);
+        if (isMountedRef.current) {
+          setHasPermission(false);
+        }
       }
-    } else {
+    } else if (isMountedRef.current) {
       setHasPermission(true);
+      setNeverAskAgain(false);
     }
   }, [t]);
+
+  const handlePermissionAction = () => {
+    if (neverAskAgain) {
+      Linking.openSettings().catch(() => {});
+    } else {
+      checkCameraPermission();
+    }
+  };
 
   useEffect(() => {
     if (visible) {
       lastScannedTime.current = 0;
       lastScannedCode.current = '';
+      processingRef.current = false;
       setManualMode(false);
+      setManualBarcode('');
+      setCameraError('');
       setTorchMode('off');
       setZoom(1.0);
       checkCameraPermission();
+    } else {
+      setManualBarcode('');
     }
   }, [visible, checkCameraPermission]);
+
+  useEffect(() => {
+    if (!visible) {
+      return undefined;
+    }
+    return () => {
+      StatusBar.setBarStyle('dark-content');
+      if (Platform.OS === 'android') {
+        StatusBar.setBackgroundColor(colors.background);
+      }
+    };
+  }, [visible]);
+
+  useEffect(() => {
+    if (!visible || Platform.OS !== 'android') {
+      return undefined;
+    }
+    const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (manualMode) {
+        setManualMode(false);
+        return true;
+      }
+      if (onClose) {
+        onClose();
+      }
+      return true;
+    });
+    return () => subscription.remove();
+  }, [visible, manualMode, onClose]);
 
   useEffect(() => {
     if (!visible || manualMode || !hasPermission) {
@@ -108,10 +170,10 @@ export const ScannerModal = ({
     return () => loop.stop();
   }, [visible, manualMode, hasPermission, laserAnim]);
 
-  const handleBarcodeRead = event => {
+  const handleBarcodeRead = async event => {
     const rawCode = event?.nativeEvent ? event.nativeEvent.codeStringValue : event?.codeStringValue;
     const trimmedCode = sanitizeBarcode(rawCode);
-    if (!trimmedCode) return;
+    if (!trimmedCode || processingRef.current) return;
 
     const now = Date.now();
 
@@ -129,17 +191,27 @@ export const ScannerModal = ({
     } catch (_) {}
 
     if (onBarcodeScanned) {
-      onBarcodeScanned(trimmedCode);
+      processingRef.current = true;
+      try {
+        await onBarcodeScanned(trimmedCode);
+      } finally {
+        processingRef.current = false;
+      }
     }
   };
 
-  const handleManualSubmit = () => {
+  const handleManualSubmit = async () => {
     const code = sanitizeBarcode(manualBarcode);
-    if (!code) return;
+    if (!code || processingRef.current) return;
     setManualBarcode('');
     setManualMode(false);
     if (onBarcodeScanned) {
-      onBarcodeScanned(code);
+      processingRef.current = true;
+      try {
+        await onBarcodeScanned(code);
+      } finally {
+        processingRef.current = false;
+      }
     }
   };
 
@@ -158,7 +230,7 @@ export const ScannerModal = ({
         translucent={false}
       />
       {/* Camera Background */}
-      {!manualMode && hasPermission ? (
+      {!manualMode && hasPermission && !cameraError ? (
         <Camera
           style={StyleSheet.absoluteFill}
           cameraType={CameraType.Back}
@@ -167,6 +239,11 @@ export const ScannerModal = ({
           focusMode="on"
           zoom={zoom}
           onReadCode={handleBarcodeRead}
+          onError={e =>
+            setCameraError(
+              e?.nativeEvent?.errorMessage || t('scanner.cameraAccessDesc')
+            )
+          }
           torchMode={torchMode}
         />
       ) : null}
@@ -247,8 +324,25 @@ export const ScannerModal = ({
           <Text style={styles.permissionTitle}>{t('scanner.cameraAccessTitle')}</Text>
           <Text style={styles.permissionDesc}>{t('scanner.cameraAccessDesc')}</Text>
           <Button
-            title={t('scanner.grantCamera')}
-            onPress={checkCameraPermission}
+            title={neverAskAgain ? 'Open Settings' : t('scanner.grantCamera')}
+            onPress={handlePermissionAction}
+            variant="primary"
+            style={{ marginBottom: spacing.md }}
+          />
+          <Button
+            title={t('scanner.enterManually')}
+            onPress={() => setManualMode(true)}
+            variant="secondary"
+          />
+        </View>
+      ) : cameraError ? (
+        <View style={styles.permissionContainer}>
+          <CameraIcon size={54} color="#9CA3AF" />
+          <Text style={styles.permissionTitle}>{t('scanner.cameraAccessTitle')}</Text>
+          <Text style={styles.permissionDesc}>{cameraError}</Text>
+          <Button
+            title="Retry Camera"
+            onPress={() => setCameraError('')}
             variant="primary"
             style={{ marginBottom: spacing.md }}
           />

@@ -35,7 +35,10 @@ const fetchWithTimeout = async (url, timeoutMs = LOOKUP_TIMEOUT_MS) => {
   try {
     const response = await fetch(url, {
       method: 'GET',
-      headers: { Accept: 'application/json' },
+      headers: {
+        Accept: 'application/json',
+        'User-Agent': 'MunimJi-POS/1.0',
+      },
       signal: controller.signal,
     });
     if (!response.ok) {
@@ -50,58 +53,93 @@ const fetchWithTimeout = async (url, timeoutMs = LOOKUP_TIMEOUT_MS) => {
 };
 
 const queryOpenFacts = async (host, code) => {
-  const url = `https://${host}/api/v2/product/${encodeURIComponent(code)}.json?fields=product_name,product_name_en,generic_name,brands,categories,quantity`;
-  const data = await fetchWithTimeout(url);
-  if (!data || data.status !== 1 || !data.product) {
+  try {
+    const url = `https://${host}/api/v2/product/${encodeURIComponent(code)}.json?fields=product_name,product_name_en,generic_name,brands,categories,quantity`;
+    const data = await fetchWithTimeout(url);
+    if (!data || data.status !== 1 || !data.product) {
+      return null;
+    }
+
+    const p = data.product;
+    const rawName = (p.product_name || p.product_name_en || p.generic_name || '').toString().trim();
+    if (!rawName) {
+      return null;
+    }
+
+    const qtySuffix = p.quantity ? String(p.quantity).trim() : '';
+    const fullName =
+      qtySuffix && !rawName.toLowerCase().includes(qtySuffix.toLowerCase())
+        ? `${rawName} ${qtySuffix}`
+        : rawName;
+
+    const rawBrands = Array.isArray(p.brands) ? p.brands[0] : p.brands;
+    const brand = String(rawBrands || '').split(',')[0].trim();
+    const category = mapProductCategory(`${p.categories || ''} ${rawName}`);
+
+    return {
+      name: fullName,
+      brand,
+      category,
+      unit: 'pcs',
+      description: p.generic_name ? String(p.generic_name).trim() : '',
+      source: host,
+    };
+  } catch (_) {
     return null;
   }
-
-  const p = data.product;
-  const rawName = (p.product_name || p.product_name_en || p.generic_name || '').trim();
-  if (!rawName) {
-    return null;
-  }
-
-  const qtySuffix = p.quantity ? String(p.quantity).trim() : '';
-  const fullName =
-    qtySuffix && !rawName.toLowerCase().includes(qtySuffix.toLowerCase())
-      ? `${rawName} ${qtySuffix}`
-      : rawName;
-
-  const brand = (p.brands || '').split(',')[0].trim();
-  const category = mapProductCategory(`${p.categories || ''} ${rawName}`);
-
-  return {
-    name: fullName,
-    brand,
-    category,
-    unit: 'pcs',
-    description: p.generic_name ? String(p.generic_name).trim() : '',
-    source: host,
-  };
 };
 
 const queryUpcItemDb = async code => {
-  const url = `https://api.upcitemdb.com/prod/trial/lookup?upc=${encodeURIComponent(code)}`;
-  const data = await fetchWithTimeout(url);
-  if (!data || data.code !== 'OK' || !Array.isArray(data.items) || data.items.length === 0) {
+  try {
+    const url = `https://api.upcitemdb.com/prod/trial/lookup?upc=${encodeURIComponent(code)}`;
+    const data = await fetchWithTimeout(url);
+    if (!data || data.code !== 'OK' || !Array.isArray(data.items) || data.items.length === 0) {
+      return null;
+    }
+
+    const item = data.items[0];
+    const rawName = (item.title || '').toString().trim();
+    if (!rawName) {
+      return null;
+    }
+
+    return {
+      name: rawName,
+      brand: String(item.brand || '').trim(),
+      category: mapProductCategory(`${item.category || ''} ${rawName}`),
+      unit: 'pcs',
+      description: item.description ? String(item.description).trim().slice(0, 140) : '',
+      source: 'upcitemdb.com',
+    };
+  } catch (_) {
     return null;
   }
+};
 
-  const item = data.items[0];
-  const rawName = (item.title || '').trim();
-  if (!rawName) {
-    return null;
+const firstNonNull = promises => {
+  if (!promises.length) {
+    return Promise.resolve(null);
   }
-
-  return {
-    name: rawName,
-    brand: (item.brand || '').trim(),
-    category: mapProductCategory(`${item.category || ''} ${rawName}`),
-    unit: 'pcs',
-    description: item.description ? String(item.description).trim().slice(0, 140) : '',
-    source: 'upcitemdb.com',
-  };
+  return new Promise(resolve => {
+    let remaining = promises.length;
+    let settled = false;
+    promises.forEach(p => {
+      Promise.resolve(p)
+        .then(res => {
+          if (!settled && res) {
+            settled = true;
+            resolve(res);
+          }
+        })
+        .catch(() => {})
+        .finally(() => {
+          remaining -= 1;
+          if (!settled && remaining <= 0) {
+            resolve(null);
+          }
+        });
+    });
+  });
 };
 
 class BarcodeLookupService {
@@ -111,23 +149,25 @@ class BarcodeLookupService {
    */
   async lookupBarcodeOnline(rawBarcode) {
     const clean = sanitizeBarcode(rawBarcode);
-    if (!clean) {
+    if (!clean || clean.length < 4) {
       return null;
     }
 
     const candidates = getBarcodeVariants(clean).filter(v => /^\d{8,14}$/.test(v));
-    const primaryCode = candidates[0] || clean;
+    if (candidates.length === 0) {
+      return null;
+    }
 
-    const lookups = [
-      queryOpenFacts('world.openproductsfacts.org', primaryCode),
-      queryOpenFacts('world.openbeautyfacts.org', primaryCode),
-      queryOpenFacts('world.openfoodfacts.org', primaryCode),
-      queryUpcItemDb(primaryCode),
-    ];
+    const queryCodes = candidates.slice(0, 2);
+    const lookups = queryCodes.flatMap(code => [
+      queryOpenFacts('world.openproductsfacts.org', code),
+      queryOpenFacts('world.openbeautyfacts.org', code),
+      queryOpenFacts('world.openfoodfacts.org', code),
+      queryUpcItemDb(code),
+    ]);
 
     try {
-      const results = await Promise.all(lookups);
-      return results.find(Boolean) || null;
+      return await firstNonNull(lookups);
     } catch (_) {
       return null;
     }

@@ -4,8 +4,20 @@ import { settingsService } from './settingsService';
 import { convertQuantity } from '../utils/units';
 
 // Money utility: calculations in paise (cents) to eliminate floating-point rounding errors
-export const toPaise = (rupees) => Math.round((Number(rupees) || 0) * 100);
-export const toRupees = (paise) => Number(((Number(paise) || 0) / 100).toFixed(2));
+export const toPaise = (rupees) => {
+  const num = Number(rupees);
+  if (!Number.isFinite(num)) {
+    return 0;
+  }
+  return Math.round(num * 100);
+};
+export const toRupees = (paise) => {
+  const num = Number(paise);
+  if (!Number.isFinite(num)) {
+    return 0;
+  }
+  return Number((num / 100).toFixed(2));
+};
 
 class BillingService {
   getBillsCollection() {
@@ -26,21 +38,25 @@ class BillingService {
 
   // Calculate line item totals with precision
   calculateItemTotals(item) {
-    const qty = Number(item.quantity) || 1;
-    const unitPrice = Number(item.unitPrice) || 0;
-    const discountAmount = Number(item.discount) || 0; // Absolute discount per unit or line
-    const taxRate = Number(item.taxPercentage) || 0;
+    const rawQty = Number(item?.quantity);
+    const qty = Number.isFinite(rawQty) && rawQty > 0 ? rawQty : 0;
+    const rawPrice = Number(item?.unitPrice);
+    const unitPrice = Number.isFinite(rawPrice) && rawPrice > 0 ? rawPrice : 0;
+    const rawDiscount = Number(item?.discount);
+    const discountAmount = Number.isFinite(rawDiscount) && rawDiscount > 0 ? rawDiscount : 0;
+    const rawTax = Number(item?.taxPercentage);
+    const taxRate = Number.isFinite(rawTax) && rawTax > 0 ? rawTax : 0;
 
     const baseLinePaise = toPaise(qty * unitPrice);
     const lineDiscountPaise = Math.min(toPaise(discountAmount), baseLinePaise);
-    const taxablePaise = baseLinePaise - lineDiscountPaise;
+    const taxablePaise = Math.max(0, baseLinePaise - lineDiscountPaise);
 
     const taxPaise = Math.round((taxablePaise * taxRate) / 100);
     const totalPaise = taxablePaise + taxPaise;
 
     return {
       quantity: qty,
-      unitPrice: unitPrice,
+      unitPrice,
       discount: toRupees(lineDiscountPaise),
       taxPercentage: taxRate,
       taxAmount: toRupees(taxPaise),
@@ -49,13 +65,14 @@ class BillingService {
   }
 
   // Calculate full bill summary
-  calculateBillTotals(cartItems, billDiscount = 0) {
+  calculateBillTotals(cartItems = [], billDiscount = 0) {
     let subtotalPaise = 0;
     let itemDiscountPaise = 0;
     let taxTotalPaise = 0;
     let itemsTotalPaise = 0;
 
-    const calculatedItems = cartItems.map(item => {
+    const safeItems = Array.isArray(cartItems) ? cartItems : [];
+    const calculatedItems = safeItems.map(item => {
       const calc = this.calculateItemTotals(item);
       const lineSubtotalPaise = toPaise(calc.quantity * calc.unitPrice);
       const lineDiscPaise = toPaise(calc.discount);
@@ -73,13 +90,20 @@ class BillingService {
       };
     });
 
-    const parsedBillDiscount = Number(billDiscount) || 0;
+    const rawBillDiscount = Number(billDiscount);
+    const parsedBillDiscount =
+      Number.isFinite(rawBillDiscount) && rawBillDiscount > 0 ? rawBillDiscount : 0;
     const billDiscountPaise = Math.min(toPaise(parsedBillDiscount), itemsTotalPaise);
     const finalAmountPaise = Math.max(0, itemsTotalPaise - billDiscountPaise);
 
+    const totalQty = calculatedItems.reduce((acc, i) => {
+      const q = Number(i.quantity);
+      return acc + (Number.isFinite(q) && q > 0 ? q : 0);
+    }, 0);
+
     return {
       items: calculatedItems,
-      totalItemCount: calculatedItems.reduce((acc, i) => acc + (Number(i.quantity) || 1), 0),
+      totalItemCount: Number(totalQty.toFixed(3)),
       subtotal: toRupees(subtotalPaise),
       itemDiscountTotal: toRupees(itemDiscountPaise),
       billDiscount: toRupees(billDiscountPaise),
@@ -88,9 +112,12 @@ class BillingService {
     };
   }
 
-  async generateNextBillNumber() {
-    const billingSettings = await settingsService.getBillingSettings();
-    const prefix = billingSettings.billPrefix || 'INV';
+  async generateNextBillNumber(prefixOverride = null) {
+    let prefix = prefixOverride;
+    if (!prefix) {
+      const billingSettings = await settingsService.getBillingSettings();
+      prefix = billingSettings.billPrefix || 'INV';
+    }
 
     const now = new Date();
     const year = now.getFullYear();
@@ -98,7 +125,6 @@ class BillingService {
     const day = String(now.getDate()).padStart(2, '0');
     const dateStr = `${year}${month}${day}`;
 
-    // Get count of bills created today
     const startOfDay = new Date(year, now.getMonth(), now.getDate(), 0, 0, 0, 0).getTime();
     const endOfDay = new Date(year, now.getMonth(), now.getDate(), 23, 59, 59, 999).getTime();
 
@@ -106,25 +132,51 @@ class BillingService {
       .query(Q.where('created_at', Q.between(startOfDay, endOfDay)))
       .fetch();
 
-    const sequence = String(billsToday.length + 1).padStart(4, '0');
+    let maxSeq = billsToday.length;
+    const seqRegex = /-(\d+)$/;
+    for (const b of billsToday) {
+      const match = String(b.billNumber || '').match(seqRegex);
+      if (match) {
+        const parsedSeq = parseInt(match[1], 10);
+        if (Number.isFinite(parsedSeq) && parsedSeq > maxSeq) {
+          maxSeq = parsedSeq;
+        }
+      }
+    }
+
+    const sequence = String(maxSeq + 1).padStart(4, '0');
     return `${prefix}-${dateStr}-${sequence}`;
   }
 
   // Save bill atomically inside database transaction
   async createBill({ customer = {}, items = [], billDiscount = 0, paymentMethod = 'cash', notes = '' }) {
-    if (!items || items.length === 0) {
+    if (!Array.isArray(items) || items.length === 0) {
       throw new Error('Cannot create an empty bill. Add items first.');
     }
 
-    const inventorySettings = await settingsService.getInventorySettings();
+    const hasInvalidQty = items.some(item => {
+      const q = Number(item?.quantity);
+      return !Number.isFinite(q) || q <= 0;
+    });
+    if (hasInvalidQty) {
+      throw new Error('All items must have a valid quantity greater than 0.');
+    }
+
+    const [inventorySettings, billingSettings] = await Promise.all([
+      settingsService.getInventorySettings(),
+      settingsService.getBillingSettings(),
+    ]);
     const trackInventory = inventorySettings.enableStockTracking;
+    const billPrefix = billingSettings.billPrefix || 'INV';
 
     const summary = this.calculateBillTotals(items, billDiscount);
-    const billNumber = await this.generateNextBillNumber();
 
     let createdBill = null;
 
     await database.write(async () => {
+      // Generate bill number inside writer so concurrent calls serialize cleanly
+      const billNumber = await this.generateNextBillNumber(billPrefix);
+
       // 1. Create Bill record
       createdBill = await this.getBillsCollection().create(bill => {
         bill.billNumber = billNumber;
@@ -141,57 +193,71 @@ class BillingService {
         bill.notes = (notes || '').trim();
       });
 
-      // 2. Create BillItems records (snapshots)
+      const batchOps = [];
+
+      // 2. Prepare BillItems records (snapshots) & stock updates
       for (const item of summary.items) {
-        await this.getBillItemsCollection().create(billItem => {
-          billItem.billId = createdBill.id;
-          billItem.productId = item.productId || item.id || '';
-          billItem.barcode = item.barcode || '';
-          billItem.productName = item.name || item.productName || 'Item';
-          billItem.unit = item.unit || 'pcs';
-          billItem.unitPrice = Number(item.unitPrice) || 0;
-          billItem.purchasePrice = Number(item.purchasePrice) || 0;
-          billItem.quantity = Number(item.quantity) || 1;
-          billItem.discount = Number(item.discount) || 0;
-          billItem.taxPercentage = Number(item.taxPercentage) || 0;
-          billItem.taxAmount = Number(item.taxAmount) || 0;
-          billItem.total = Number(item.total) || 0;
-        });
+        const rawPid = item.productId || item.id || '';
+        const resolvedProductId = String(rawPid).startsWith('manual-') ? '' : rawPid;
+        const itemQty = Number(item.quantity) || 0;
+
+        batchOps.push(
+          this.getBillItemsCollection().prepareCreate(billItem => {
+            billItem.billId = createdBill.id;
+            billItem.productId = resolvedProductId;
+            billItem.barcode = item.barcode || '';
+            billItem.productName = item.name || item.productName || 'Item';
+            billItem.unit = item.unit || 'pcs';
+            billItem.unitPrice = Number(item.unitPrice) || 0;
+            billItem.purchasePrice = Number(item.purchasePrice) || 0;
+            billItem.quantity = itemQty;
+            billItem.discount = Number(item.discount) || 0;
+            billItem.taxPercentage = Number(item.taxPercentage) || 0;
+            billItem.taxAmount = Number(item.taxAmount) || 0;
+            billItem.total = Number(item.total) || 0;
+          })
+        );
 
         // 3. Deduct inventory if enabled
-        if (trackInventory && item.productId) {
+        if (trackInventory && resolvedProductId) {
+          let product = null;
           try {
-            const product = await this.getProductsCollection().find(item.productId);
-            if (product) {
-              const prevStock = product.stockQuantity || 0;
-              const soldQty = convertQuantity(
-                Number(item.quantity) || 1,
-                item.unit || product.unit,
-                product.unit
-              );
-              const newStock = Math.max(0, Number((prevStock - soldQty).toFixed(6)));
+            product = await this.getProductsCollection().find(resolvedProductId);
+          } catch (_) {
+            product = null;
+          }
+          if (product) {
+            const prevStock = Number(product.stockQuantity) || 0;
+            const soldQty = convertQuantity(
+              itemQty,
+              item.unit || product.unit,
+              product.unit
+            );
+            const newStock = Math.max(0, Number((prevStock - soldQty).toFixed(6)));
+            const appliedDelta = Number((newStock - prevStock).toFixed(6));
 
-              await product.update(p => {
+            batchOps.push(
+              product.prepareUpdate(p => {
                 p.stockQuantity = newStock;
-              });
-
-              // Log inventory movement
-              await this.getInventoryCollection().create(movement => {
+              }),
+              this.getInventoryCollection().prepareCreate(movement => {
                 movement.productId = product.id;
                 movement.barcode = product.barcode || '';
                 movement.productName = product.name;
                 movement.movementType = 'sale';
-                movement.quantity = -soldQty;
+                movement.quantity = appliedDelta;
                 movement.previousStock = prevStock;
                 movement.newStock = newStock;
                 movement.referenceId = createdBill.id;
                 movement.remarks = `Sold on ${createdBill.billNumber}`;
-              });
-            }
-          } catch (err) {
-            console.warn(`Product ${item.productId} stock update skipped:`, err);
+              })
+            );
           }
         }
+      }
+
+      if (batchOps.length > 0) {
+        await database.batch(...batchOps);
       }
     });
 
@@ -271,65 +337,148 @@ class BillingService {
     }
   }
 
+  async _prepareStockReturnOps(bill, items, remarksPrefix) {
+    const ops = [];
+    const qtyByProductId = new Map();
+
+    for (const item of items) {
+      if (!item?.productId) {
+        continue;
+      }
+      const rawItemQty = Number(item.quantity);
+      const itemQty = Number.isFinite(rawItemQty) && rawItemQty > 0 ? rawItemQty : 0;
+      if (itemQty <= 0) {
+        continue;
+      }
+      if (!qtyByProductId.has(item.productId)) {
+        qtyByProductId.set(item.productId, []);
+      }
+      qtyByProductId.get(item.productId).push({
+        quantity: itemQty,
+        unit: item.unit,
+      });
+    }
+
+    for (const [productId, entries] of qtyByProductId.entries()) {
+      let product = null;
+      try {
+        product = await this.getProductsCollection().find(productId);
+      } catch (_) {
+        product = null;
+      }
+      if (!product) {
+        continue;
+      }
+
+      const prevStock = Number(product.stockQuantity) || 0;
+      let totalReturnQty = 0;
+      for (const entry of entries) {
+        const converted = convertQuantity(
+          entry.quantity,
+          entry.unit || product.unit,
+          product.unit
+        );
+        if (Number.isFinite(converted) && converted > 0) {
+          totalReturnQty += converted;
+        }
+      }
+      totalReturnQty = Number(totalReturnQty.toFixed(6));
+      if (totalReturnQty <= 0) {
+        continue;
+      }
+
+      const newStock = Number((prevStock + totalReturnQty).toFixed(6));
+      ops.push(
+        product.prepareUpdate(p => {
+          p.stockQuantity = newStock;
+        }),
+        this.getInventoryCollection().prepareCreate(movement => {
+          movement.productId = product.id;
+          movement.barcode = product.barcode || '';
+          movement.productName = product.name;
+          movement.movementType = 'return';
+          movement.quantity = totalReturnQty;
+          movement.previousStock = prevStock;
+          movement.newStock = newStock;
+          movement.referenceId = bill.id;
+          movement.remarks = `${remarksPrefix} ${bill.billNumber}`;
+        })
+      );
+    }
+
+    return ops;
+  }
+
   // Cancel bill & restore stock
   async cancelBill(billId, reason = '') {
-    const billDetails = await this.getBillWithItems(billId);
-    if (!billDetails || !billDetails.bill) {
-      throw new Error(`Bill ${billId} not found`);
-    }
-
-    const { bill, items } = billDetails;
-    if (bill.paymentStatus === 'cancelled') {
-      throw new Error('Bill is already cancelled');
-    }
-
     const inventorySettings = await settingsService.getInventorySettings();
     const trackInventory = inventorySettings.enableStockTracking;
 
     await database.write(async () => {
-      // 1. Mark bill as cancelled
-      await bill.update(b => {
-        b.paymentStatus = 'cancelled';
-        b.notes = [b.notes, `Cancelled: ${reason || 'Customer request'}`].filter(Boolean).join(' | ');
-      });
-
-      // 2. Restore stock if inventory tracking is enabled
-      if (trackInventory) {
-        for (const item of items) {
-          if (item.productId) {
-            try {
-              const product = await this.getProductsCollection().find(item.productId);
-              if (product) {
-                const prevStock = product.stockQuantity || 0;
-                const returnQty = convertQuantity(
-                  Number(item.quantity) || 1,
-                  item.unit || product.unit,
-                  product.unit
-                );
-                const newStock = Number((prevStock + returnQty).toFixed(6));
-
-                await product.update(p => {
-                  p.stockQuantity = newStock;
-                });
-
-                await this.getInventoryCollection().create(movement => {
-                  movement.productId = product.id;
-                  movement.barcode = product.barcode || '';
-                  movement.productName = product.name;
-                  movement.movementType = 'return';
-                  movement.quantity = returnQty;
-                  movement.previousStock = prevStock;
-                  movement.newStock = newStock;
-                  movement.referenceId = bill.id;
-                  movement.remarks = `Restocked from cancelled bill ${bill.billNumber}`;
-                });
-              }
-            } catch (err) {
-              console.warn(`Product ${item.productId} restore skipped:`, err);
-            }
-          }
-        }
+      const billDetails = await this.getBillWithItems(billId);
+      if (!billDetails || !billDetails.bill) {
+        throw new Error(`Bill ${billId} not found`);
       }
+
+      const { bill, items } = billDetails;
+      if (bill.paymentStatus === 'cancelled') {
+        throw new Error('Bill is already cancelled');
+      }
+
+      const batchOps = [
+        bill.prepareUpdate(b => {
+          b.paymentStatus = 'cancelled';
+          b.notes = [b.notes, `Cancelled: ${reason || 'Customer request'}`]
+            .filter(Boolean)
+            .join(' | ');
+        }),
+      ];
+
+      // Restore stock if inventory tracking is enabled
+      if (trackInventory) {
+        const stockOps = await this._prepareStockReturnOps(
+          bill,
+          items,
+          'Restocked from cancelled bill'
+        );
+        batchOps.push(...stockOps);
+      }
+
+      await database.batch(...batchOps);
+    });
+
+    return true;
+  }
+
+  // Return items: restore sold quantities to inventory and delete bill + bill items
+  async returnAndDeleteBill(billId) {
+    const inventorySettings = await settingsService.getInventorySettings();
+    const trackInventory = inventorySettings.enableStockTracking;
+
+    await database.write(async () => {
+      const billDetails = await this.getBillWithItems(billId);
+      if (!billDetails || !billDetails.bill) {
+        throw new Error(`Bill ${billId} not found`);
+      }
+
+      const { bill, items } = billDetails;
+      const batchOps = [];
+
+      if (trackInventory && bill.paymentStatus !== 'cancelled') {
+        const stockOps = await this._prepareStockReturnOps(
+          bill,
+          items,
+          'Returned & restocked from deleted bill'
+        );
+        batchOps.push(...stockOps);
+      }
+
+      for (const item of items) {
+        batchOps.push(item.prepareDestroyPermanently());
+      }
+      batchOps.push(bill.prepareDestroyPermanently());
+
+      await database.batch(...batchOps);
     });
 
     return true;
@@ -379,7 +528,8 @@ class BillingService {
       const totalProducts = allProducts.length;
 
       const inventorySettings = await settingsService.getInventorySettings();
-      const threshold = inventorySettings.lowStockThreshold || 5;
+      const rawThreshold = Number(inventorySettings.lowStockThreshold);
+      const threshold = Number.isFinite(rawThreshold) && rawThreshold >= 0 ? rawThreshold : 5;
       const lowStockProducts = allProducts.filter(p => (p.stockQuantity || 0) <= threshold);
 
       // Recent bills (last 5)

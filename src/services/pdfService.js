@@ -22,10 +22,15 @@ const escapeHtml = (value) => {
 const formatCurrency = (value) => `₹${(Number(value) || 0).toFixed(2)}`;
 
 const numberToWordsIndian = (amount) => {
-  const num = Math.round(Number(amount) || 0);
-  if (num === 0) {
+  const numericAmount = Number(amount);
+  if (!Number.isFinite(numericAmount) || numericAmount === 0) {
     return 'Zero Rupees Only';
   }
+
+  const absAmount = Math.abs(numericAmount);
+  const totalPaise = Math.round(absAmount * 100);
+  const wholeRupees = Math.floor(totalPaise / 100);
+  const paise = totalPaise % 100;
 
   const ones = [
     '', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine',
@@ -35,52 +40,65 @@ const numberToWordsIndian = (amount) => {
   const tens = ['', '', 'Twenty', 'Thirty', 'Forty', 'Fifty', 'Sixty', 'Seventy', 'Eighty', 'Ninety'];
 
   const twoDigits = (n) => {
-    if (n < 20) {
-      return ones[n];
+    const safe = Math.floor(n);
+    if (safe <= 0) return '';
+    if (safe < 20) {
+      return ones[safe];
     }
-    return `${tens[Math.floor(n / 10)]}${n % 10 ? ` ${ones[n % 10]}` : ''}`;
+    return `${tens[Math.floor(safe / 10)]}${safe % 10 ? ` ${ones[safe % 10]}` : ''}`;
   };
 
   const threeDigits = (n) => {
-    if (n === 0) {
+    const safe = Math.floor(n);
+    if (safe <= 0) {
       return '';
     }
-    if (n < 100) {
-      return twoDigits(n);
+    if (safe < 100) {
+      return twoDigits(safe);
     }
-    const rem = n % 100;
-    return `${ones[Math.floor(n / 100)]} Hundred${rem ? ` ${twoDigits(rem)}` : ''}`;
+    const rem = safe % 100;
+    return `${ones[Math.floor(safe / 100)]} Hundred${rem ? ` ${twoDigits(rem)}` : ''}`;
   };
 
-  let n = num;
-  const parts = [];
-  const crore = Math.floor(n / 10000000);
-  n %= 10000000;
-  const lakh = Math.floor(n / 100000);
-  n %= 100000;
-  const thousand = Math.floor(n / 1000);
-  n %= 1000;
+  const convertInteger = (val) => {
+    if (val === 0) return 'Zero';
+    let n = val;
+    const parts = [];
+    const crore = Math.floor(n / 10000000);
+    n %= 10000000;
+    const lakh = Math.floor(n / 100000);
+    n %= 100000;
+    const thousand = Math.floor(n / 1000);
+    n %= 1000;
 
-  if (crore > 0) {
-    parts.push(`${twoDigits(crore)} Crore`);
-  }
-  if (lakh > 0) {
-    parts.push(`${twoDigits(lakh)} Lakh`);
-  }
-  if (thousand > 0) {
-    parts.push(`${twoDigits(thousand)} Thousand`);
-  }
-  if (n > 0) {
-    parts.push(threeDigits(n));
-  }
+    if (crore > 0) {
+      parts.push(`${crore >= 100 ? convertInteger(crore) : twoDigits(crore)} Crore`);
+    }
+    if (lakh > 0) {
+      parts.push(`${twoDigits(lakh)} Lakh`);
+    }
+    if (thousand > 0) {
+      parts.push(`${twoDigits(thousand)} Thousand`);
+    }
+    if (n > 0) {
+      parts.push(threeDigits(n));
+    }
+    return parts.join(' ');
+  };
 
-  return `Indian Rupees ${parts.join(' ')} Only`;
+  const prefix = numericAmount < 0 ? 'Minus ' : '';
+  const rupeePart = `${convertInteger(wholeRupees)} ${wholeRupees === 1 ? 'Rupee' : 'Rupees'}`;
+  const paisePart =
+    paise > 0 ? ` and ${twoDigits(paise)} ${paise === 1 ? 'Paise' : 'Paise'}` : '';
+
+  return `${prefix}Indian ${rupeePart}${paisePart} Only`;
 };
 
 const generateQrSvgMarkup = (uri, size = 128) => {
   if (!uri) {
     return '';
   }
+  const safeSize = Math.max(40, Math.min(512, Math.round(Number(size) || 128)));
   try {
     const qr = QRCode.create(uri, { errorCorrectionLevel: 'M' });
     const modules = qr?.modules;
@@ -100,7 +118,7 @@ const generateQrSvgMarkup = (uri, size = 128) => {
     }
 
     return `
-      <svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="0 0 ${count} ${count}" shape-rendering="crispEdges" style="display:block; margin: 0 auto; background: #FFFFFF; padding: 6px; border: 1px solid #D1FAE5; border-radius: 6px;">
+      <svg xmlns="http://www.w3.org/2000/svg" width="${safeSize}" height="${safeSize}" viewBox="0 0 ${count} ${count}" shape-rendering="crispEdges" style="display:block; margin: 0 auto; background: #FFFFFF; padding: 6px; border: 1px solid #D1FAE5; border-radius: 6px;">
         <rect x="0" y="0" width="${count}" height="${count}" fill="#FFFFFF" />
         ${rects.join('')}
       </svg>
@@ -121,10 +139,11 @@ class PdfService {
     if (!merchantUpiId || !merchantUpiId.trim()) {
       return null;
     }
-    const cleanUpi = merchantUpiId.trim();
+    const cleanUpi = encodeURIComponent(merchantUpiId.trim());
     const cleanName = encodeURIComponent((shopName || 'Retail Store').trim());
-    const cleanAmount = Number(amount || 0).toFixed(2);
-    const cleanNote = encodeURIComponent(`Bill ${billNumber}`);
+    const rawAmount = Number(amount);
+    const cleanAmount = (Number.isFinite(rawAmount) && rawAmount > 0 ? rawAmount : 0).toFixed(2);
+    const cleanNote = encodeURIComponent(`Bill ${billNumber || ''}`.trim());
     return `upi://pay?pa=${cleanUpi}&pn=${cleanName}&am=${cleanAmount}&cu=INR&tn=${cleanNote}`;
   }
 
@@ -169,7 +188,7 @@ class PdfService {
         description: item.description || product?.description || '',
         unit: item.unit || product?.unit || 'pcs',
         unitPrice: Number(item.unitPrice ?? item.sellingPrice ?? 0),
-        quantity: Number(item.quantity) || 1,
+        quantity: Number.isFinite(Number(item.quantity)) ? Math.max(0, Number(item.quantity)) : 1,
         discount: Number(item.discount) || 0,
         taxPercentage: Number(item.taxPercentage ?? product?.taxPercentage ?? 0),
         taxAmount: Number(item.taxAmount) || 0,
@@ -196,13 +215,19 @@ class PdfService {
     });
 
     const normalizedItems = (items || []).map(item => {
-      const qty = Number(item.quantity) || 1;
+      const qty = Number.isFinite(Number(item.quantity)) ? Math.max(0, Number(item.quantity)) : 1;
       const unitPrice = Number(item.unitPrice ?? item.sellingPrice ?? 0);
       const discount = Number(item.discount) || 0;
       const taxPercentage = Number(item.taxPercentage) || 0;
       const taxableAmount = Math.max(0, qty * unitPrice - discount);
-      const taxAmount = Number(item.taxAmount) || Number(((taxableAmount * taxPercentage) / 100).toFixed(2));
-      const total = Number(item.total) || Number((taxableAmount + taxAmount).toFixed(2));
+      const taxAmount =
+        item.taxAmount !== undefined && item.taxAmount !== null && Number.isFinite(Number(item.taxAmount))
+          ? Number(item.taxAmount)
+          : Number(((taxableAmount * taxPercentage) / 100).toFixed(2));
+      const total =
+        item.total !== undefined && item.total !== null && Number.isFinite(Number(item.total))
+          ? Number(item.total)
+          : Number((taxableAmount + taxAmount).toFixed(2));
 
       return {
         ...item,
@@ -268,7 +293,11 @@ class PdfService {
     const taxTotal = Number(safeBill.taxTotal) || 0;
     const finalAmount = Number(safeBill.finalAmount) || 0;
     const taxableValue = Math.max(0, subtotal - itemDiscountTotal);
-    const halfTax = taxTotal / 2;
+    const taxTotalPaise = Math.round(taxTotal * 100);
+    const cgstPaise = Math.floor(taxTotalPaise / 2);
+    const sgstPaise = taxTotalPaise - cgstPaise;
+    const cgstAmount = cgstPaise / 100;
+    const sgstAmount = sgstPaise / 100;
 
     const qrSvg = upiUri ? generateQrSvgMarkup(upiUri, 120) : '';
     const upiQrSectionHtml =
@@ -597,7 +626,7 @@ class PdfService {
                 taxTotal > 0
                   ? `
               <tr>
-                <td style="color: #4B5563;">CGST + SGST (${formatCurrency(halfTax)} + ${formatCurrency(halfTax)}):</td>
+                <td style="color: #4B5563;">CGST + SGST (${formatCurrency(cgstAmount)} + ${formatCurrency(sgstAmount)}):</td>
                 <td class="cell-right" style="font-weight: 600;">+${formatCurrency(taxTotal)}</td>
               </tr>`
                   : ''
@@ -657,7 +686,8 @@ class PdfService {
   // Save invoice HTML to device storage (legacy helper)
   async saveInvoiceHtmlFile({ bill, items, shopDetails, upiUri }) {
     const html = await this.buildInvoiceHtml({ bill, items, shopDetails, upiUri });
-    const filename = `${bill?.billNumber || 'Invoice'}.html`;
+    const safeBillNum = String(bill?.billNumber || 'Invoice').replace(/[^a-zA-Z0-9._-]/g, '_') || 'Invoice';
+    const filename = `${safeBillNum}.html`;
     const filePath = `${this.getReceiptDirectory()}/${filename}`;
     await RNFS.writeFile(filePath, html, 'utf8');
     return { filePath, filename, html };

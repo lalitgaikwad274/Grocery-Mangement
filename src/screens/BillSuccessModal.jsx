@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import {
   View,
   Text,
@@ -17,6 +17,7 @@ import { colors, spacing, radii, typography, shadows } from '../theme';
 import { Modal, Button, Badge, Input } from '../components/common';
 import { pdfService } from '../services/pdfService';
 import { settingsService } from '../services/settingsService';
+import { isValidUpiId } from '../utils/validation';
 import { useTranslation } from '../i18n';
 
 export const BillSuccessModal = ({
@@ -34,12 +35,20 @@ export const BillSuccessModal = ({
   const [savingUpi, setSavingUpi] = useState(false);
   const [printing, setPrinting] = useState(false);
   const [sharing, setSharing] = useState(false);
+  const isMountedRef = useRef(true);
+
+  useEffect(() => {
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
 
   const isUpiPayment = (bill?.paymentMethod || '').toLowerCase() === 'upi';
 
   const loadSettingsAndUpi = useCallback(async () => {
     try {
       const details = await settingsService.getShopDetails();
+      if (!isMountedRef.current) return;
       const safeDetails = details || {};
       setShopDetails(safeDetails);
       setUpiError('');
@@ -75,7 +84,7 @@ export const BillSuccessModal = ({
 
   const handleSaveUpiId = async () => {
     const trimmedUpi = upiIdInput.trim();
-    if (!trimmedUpi || !trimmedUpi.includes('@') || /\s/.test(trimmedUpi)) {
+    if (!trimmedUpi || !isValidUpiId(trimmedUpi)) {
       setUpiError(t('billSuccess.upiInvalid'));
       return;
     }
@@ -88,6 +97,7 @@ export const BillSuccessModal = ({
         merchantUpiId: trimmedUpi,
       };
       await settingsService.saveShopDetails(updatedDetails);
+      if (!isMountedRef.current) return;
       setShopDetails(updatedDetails);
 
       const uri = pdfService.generateUpiUri({
@@ -98,9 +108,11 @@ export const BillSuccessModal = ({
       });
       setUpiUri(uri);
     } catch (err) {
-      setUpiError(err.message || t('billSuccess.upiSaveFailed'));
+      if (isMountedRef.current) {
+        setUpiError(err.message || t('billSuccess.upiSaveFailed'));
+      }
     } finally {
-      setSavingUpi(false);
+      if (isMountedRef.current) setSavingUpi(false);
     }
   };
 
@@ -117,7 +129,7 @@ export const BillSuccessModal = ({
       console.error('Print failed:', err);
       Alert.alert(t('billSuccess.printFailedTitle'), err.message || t('billSuccess.printFailedMsg'));
     } finally {
-      setPrinting(false);
+      if (isMountedRef.current) setPrinting(false);
     }
   };
 
@@ -138,7 +150,7 @@ export const BillSuccessModal = ({
       console.error('Share failed:', err);
       Alert.alert(t('billSuccess.shareFailedTitle'), err.message || t('billSuccess.shareFailedMsg'));
     } finally {
-      setSharing(false);
+      if (isMountedRef.current) setSharing(false);
     }
   };
 
@@ -169,7 +181,7 @@ export const BillSuccessModal = ({
 
         {/* Amount */}
         <Text style={styles.grandTotalLabel}>{t('billSuccess.totalAmountPaid')}</Text>
-        <Text style={styles.grandTotalValue}>₹{Number(bill.finalAmount).toFixed(2)}</Text>
+        <Text style={styles.grandTotalValue}>₹{(Number(bill.finalAmount) || 0).toFixed(2)}</Text>
 
         {/* Bill Metadata Card */}
         <View style={styles.metaCard}>
@@ -211,10 +223,10 @@ export const BillSuccessModal = ({
             <View style={styles.qrContainer}>
               <Text style={styles.qrHeader}>{t('billSuccess.customerUpiQr')}</Text>
               <Text style={styles.qrSub}>
-                {t('billSuccess.scanWithUpi', { amount: Number(bill.finalAmount).toFixed(2) })}
+                {t('billSuccess.scanWithUpi', { amount: (Number(bill.finalAmount) || 0).toFixed(2) })}
               </Text>
               <View style={styles.qrWrapper}>
-                <QRCode value={upiUri} size={150} />
+                <QRCode value={upiUri} size={150} onError={() => setUpiUri(null)} />
               </View>
               <Text style={styles.qrMerchant}>{shopDetails.merchantUpiId}</Text>
             </View>
@@ -225,7 +237,7 @@ export const BillSuccessModal = ({
                 <Text style={styles.upiSetupTitle}>{t('billSuccess.enterUpiTitle')}</Text>
               </View>
               <Text style={styles.upiSetupSub}>
-                {t('billSuccess.enterUpiSub', { amount: Number(bill.finalAmount).toFixed(2) })}
+                {t('billSuccess.enterUpiSub', { amount: (Number(bill.finalAmount) || 0).toFixed(2) })}
               </Text>
               <Input
                 value={upiIdInput}

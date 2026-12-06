@@ -11,39 +11,47 @@ class InventoryService {
   }
 
   async adjustStock({ productId, quantityChange, movementType = 'adjustment', remarks = '' }) {
-    const product = await this.getProductsCollection().find(productId);
-    if (!product) {
-      throw new Error(`Product ${productId} not found`);
+    const change = Number(quantityChange);
+    if (!Number.isFinite(change)) {
+      throw new Error('Invalid quantity change');
     }
 
-    const prevStock = Number(product.stockQuantity) || 0;
-    const change = Number(quantityChange) || 0;
-    const newStock = Math.max(0, prevStock + change);
-
+    let result = null;
     await database.write(async () => {
-      // 1. Update product stock
-      await product.update(p => {
-        p.stockQuantity = newStock;
-      });
+      const product = await this.getProductsCollection().find(productId);
+      if (!product) {
+        throw new Error(`Product ${productId} not found`);
+      }
 
-      // 2. Log movement record
-      await this.getMovementsCollection().create(m => {
-        m.productId = product.id;
-        m.barcode = product.barcode || '';
-        m.productName = product.name;
-        m.movementType = movementType; // 'restock', 'adjustment', 'damage', 'sale', 'return'
-        m.quantity = change;
-        m.previousStock = prevStock;
-        m.newStock = newStock;
-        m.remarks = remarks || `Stock ${movementType}`;
-      });
+      const rawPrev = Number(product.stockQuantity);
+      const prevStock = Number.isFinite(rawPrev) && rawPrev >= 0 ? rawPrev : 0;
+      const newStock = Math.max(0, Number((prevStock + change).toFixed(6)));
+      const appliedDelta = Number((newStock - prevStock).toFixed(6));
+
+      await database.batch(
+        product.prepareUpdate(p => {
+          p.stockQuantity = newStock;
+        }),
+        this.getMovementsCollection().prepareCreate(m => {
+          m.productId = product.id;
+          m.barcode = product.barcode || '';
+          m.productName = product.name;
+          m.movementType = movementType; // 'restock', 'adjustment', 'damage', 'sale', 'return'
+          m.quantity = appliedDelta;
+          m.previousStock = prevStock;
+          m.newStock = newStock;
+          m.remarks = remarks || `Stock ${movementType}`;
+        })
+      );
+
+      result = {
+        product,
+        previousStock: prevStock,
+        newStock,
+      };
     });
 
-    return {
-      product,
-      previousStock: prevStock,
-      newStock: newStock,
-    };
+    return result;
   }
 
   async getMovements({ productId = null, limit = 50 } = {}) {
@@ -68,9 +76,12 @@ class InventoryService {
       let totalItems = 0;
 
       for (const p of products) {
-        const qty = Number(p.stockQuantity) || 0;
-        const buyPrice = Number(p.purchasePrice) || 0;
-        const sellPrice = Number(p.sellingPrice) || 0;
+        const rawQty = Number(p.stockQuantity);
+        const qty = Number.isFinite(rawQty) && rawQty > 0 ? rawQty : 0;
+        const rawBuy = Number(p.purchasePrice);
+        const buyPrice = Number.isFinite(rawBuy) && rawBuy > 0 ? rawBuy : 0;
+        const rawSell = Number(p.sellingPrice);
+        const sellPrice = Number.isFinite(rawSell) && rawSell > 0 ? rawSell : 0;
 
         totalStockValue += qty * buyPrice;
         totalSellingValue += qty * sellPrice;
@@ -79,7 +90,7 @@ class InventoryService {
 
       return {
         totalUniqueProducts: products.length,
-        totalItemsCount: totalItems,
+        totalItemsCount: Number(totalItems.toFixed(3)),
         totalStockValue: Math.round(totalStockValue * 100) / 100,
         totalSellingValue: Math.round(totalSellingValue * 100) / 100,
       };

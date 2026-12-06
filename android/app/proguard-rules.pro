@@ -8,3 +8,9 @@
 #   http://developer.android.com/guide/developing/tools/proguard.html
 
 # Add any project specific keep options here:
+-keep class com.smartbilling.app.** { *; }
+-keep class com.nozbe.watermelondb.** { *; }
+-keepclassmembers class * extends com.facebook.react.bridge.ReactContextBaseJavaModule { *; }
+-keepclassmembers class * extends com.facebook.react.uimanager.ViewManager { *; }
+-dontwarn com.facebook.react.**
+-dontwarn org.apache.commons.**

@@ -5,6 +5,16 @@ const PAUSED_BILLS_KEY = 'paused_bills';
 export const PAUSED_BILLS_CHANGED_EVENT = 'PAUSED_BILLS_CHANGED';
 
 class PausedBillsService {
+  constructor() {
+    this._mutex = Promise.resolve();
+  }
+
+  _enqueue(task) {
+    const run = this._mutex.then(task, task);
+    this._mutex = run.catch(() => {});
+    return run;
+  }
+
   async getPausedBills() {
     const list = await settingsService.getSetting(PAUSED_BILLS_KEY, []);
     if (!Array.isArray(list)) {
@@ -29,43 +39,55 @@ class PausedBillsService {
       return null;
     }
 
-    const existing = await this.getPausedBills();
-    const pausedBill = {
-      id: `pause-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-      pausedAt: Date.now(),
-      cart,
-      billDiscount: String(billDiscount || '0'),
-      paymentMethod: paymentMethod || 'cash',
-      customer: {
-        name: (customer?.name || '').trim(),
-        phone: (customer?.phone || '').trim(),
-        address: (customer?.address || '').trim(),
-      },
-      totalAmount: Number(totalAmount) || 0,
-      itemCount: cart.length,
-    };
+    return this._enqueue(async () => {
+      const existing = await this.getPausedBills();
+      const rawDiscount = Number(billDiscount);
+      const safeDiscount =
+        Number.isFinite(rawDiscount) && rawDiscount > 0 ? String(rawDiscount) : '0';
+      const rawTotal = Number(totalAmount);
+      const safeTotal = Number.isFinite(rawTotal) && rawTotal >= 0 ? rawTotal : 0;
 
-    const updated = [pausedBill, ...existing];
-    await this.saveList(updated);
-    return pausedBill;
+      const pausedBill = {
+        id: `pause-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        pausedAt: Date.now(),
+        cart,
+        billDiscount: safeDiscount,
+        paymentMethod: paymentMethod || 'cash',
+        customer: {
+          name: (customer?.name || '').trim(),
+          phone: (customer?.phone || '').trim(),
+          address: (customer?.address || '').trim(),
+        },
+        totalAmount: safeTotal,
+        itemCount: cart.length,
+      };
+
+      const updated = [pausedBill, ...existing];
+      await this.saveList(updated);
+      return pausedBill;
+    });
   }
 
   async removePausedBill(id) {
-    const existing = await this.getPausedBills();
-    const updated = existing.filter(bill => bill.id !== id);
-    await this.saveList(updated);
-    return updated;
+    return this._enqueue(async () => {
+      const existing = await this.getPausedBills();
+      const updated = existing.filter(bill => bill.id !== id);
+      await this.saveList(updated);
+      return updated;
+    });
   }
 
   async resumePausedBill(id) {
-    const existing = await this.getPausedBills();
-    const target = existing.find(bill => bill.id === id) || null;
-    if (!target) {
-      return null;
-    }
-    const updated = existing.filter(bill => bill.id !== id);
-    await this.saveList(updated);
-    return target;
+    return this._enqueue(async () => {
+      const existing = await this.getPausedBills();
+      const target = existing.find(bill => bill.id === id) || null;
+      if (!target) {
+        return null;
+      }
+      const updated = existing.filter(bill => bill.id !== id);
+      await this.saveList(updated);
+      return target;
+    });
   }
 }
 

@@ -50,7 +50,13 @@ export const AddEditProductScreen = ({ route, navigation }) => {
   const tRef = useRef(t);
   tRef.current = t;
   const params = route?.params || {};
-  const { productId, initialProduct = null, initialBarcode = '', returnToBilling = false } = params;
+  const {
+    productId,
+    initialProduct = null,
+    initialBarcode = '',
+    initialName = '',
+    returnToBilling = false,
+  } = params;
 
   const [loadedExistingProduct, setLoadedExistingProduct] = useState(null);
   const [matchedExisting, setMatchedExisting] = useState(null);
@@ -85,6 +91,17 @@ export const AddEditProductScreen = ({ route, navigation }) => {
   brandRef.current = brand;
   const descRef = useRef(description);
   descRef.current = description;
+  const sellingPriceRef = useRef(sellingPrice);
+  sellingPriceRef.current = sellingPrice;
+  const lookupSeqRef = useRef(0);
+  const isMountedRef = useRef(true);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
 
   const populateFields = product => {
     setBarcode(product.barcode || '');
@@ -232,35 +249,48 @@ export const AddEditProductScreen = ({ route, navigation }) => {
     if (!code) {
       return;
     }
-
+    const seq = ++lookupSeqRef.current;
     setLookupStatus({
       type: 'loading',
       text: tRef.current('addEditProduct.lookingUpBarcode', { code }),
     });
 
-    const match = await barcodeLookupService.lookupBarcodeOnline(code);
-    if (match) {
-      if (!nameRef.current.trim() && match.name) {
-        setName(match.name);
+    try {
+      const match = await barcodeLookupService.lookupBarcodeOnline(code);
+      if (!isMountedRef.current || seq !== lookupSeqRef.current) {
+        return;
       }
-      if (!brandRef.current.trim() && match.brand) {
-        setBrand(match.brand);
+      if (match) {
+        if (!nameRef.current.trim() && match.name) {
+          setName(match.name);
+        }
+        if (!brandRef.current.trim() && match.brand) {
+          setBrand(match.brand);
+        }
+        if (match.category) {
+          setCategory(match.category);
+        }
+        if (!descRef.current.trim() && match.description) {
+          setDescription(match.description);
+        }
+        setLookupStatus({
+          type: 'found',
+          text: tRef.current('addEditProduct.lookupFound', { name: match.name }),
+        });
+      } else {
+        setLookupStatus({
+          type: 'info',
+          text: tRef.current('addEditProduct.lookupNotFound', { code }),
+        });
       }
-      if (match.category) {
-        setCategory(match.category);
+    } catch (err) {
+      console.error('Online barcode lookup failed:', err);
+      if (isMountedRef.current && seq === lookupSeqRef.current) {
+        setLookupStatus({
+          type: 'info',
+          text: tRef.current('addEditProduct.lookupNotFound', { code }),
+        });
       }
-      if (!descRef.current.trim() && match.description) {
-        setDescription(match.description);
-      }
-      setLookupStatus({
-        type: 'found',
-        text: tRef.current('addEditProduct.lookupFound', { name: match.name }),
-      });
-    } else {
-      setLookupStatus({
-        type: 'info',
-        text: tRef.current('addEditProduct.lookupNotFound', { code }),
-      });
     }
   };
 
@@ -323,7 +353,7 @@ export const AddEditProductScreen = ({ route, navigation }) => {
 
       if (active) {
         setBarcode(initialBarcode || '');
-        setName('');
+        setName(initialName || '');
         setBrand('');
         setCategory('Grocery');
         setUnit('pcs');
@@ -356,7 +386,7 @@ export const AddEditProductScreen = ({ route, navigation }) => {
     return () => {
       active = false;
     };
-  }, [productId, initialProduct, initialBarcode]);
+  }, [productId, initialProduct, initialBarcode, initialName]);
 
   useEffect(() => {
     if (isEditing || initializing) {
@@ -397,25 +427,25 @@ export const AddEditProductScreen = ({ route, navigation }) => {
       }
 
       const sPrice = Number(sellingPrice);
-      if (sellingPrice.trim() === '' || isNaN(sPrice) || sPrice < 0) {
+      if (sellingPrice.trim() === '' || !Number.isFinite(sPrice) || sPrice < 0) {
         setError(t('addEditProduct.errSellingPrice'));
         return;
       }
 
       const parsedMrp = mrp.trim() ? Number(mrp) : sPrice;
-      if (isNaN(parsedMrp) || parsedMrp < 0) {
+      if (!Number.isFinite(parsedMrp) || parsedMrp < 0) {
         setError(t('addEditProduct.errMrp'));
         return;
       }
 
       const parsedPurchasePrice = purchasePrice.trim() ? Number(purchasePrice) : 0;
-      if (isNaN(parsedPurchasePrice) || parsedPurchasePrice < 0) {
+      if (!Number.isFinite(parsedPurchasePrice) || parsedPurchasePrice < 0) {
         setError(t('addEditProduct.errPurchasePrice'));
         return;
       }
 
       const parsedStock = stockQuantity.trim() ? Number(stockQuantity) : 0;
-      if (isNaN(parsedStock) || parsedStock < 0) {
+      if (!Number.isFinite(parsedStock) || parsedStock < 0) {
         setError(t('addEditProduct.errStock'));
         return;
       }
@@ -741,7 +771,7 @@ export const AddEditProductScreen = ({ route, navigation }) => {
                   value={barcode}
                   onChangeText={setBarcode}
                   placeholder={t('addEditProduct.barcodePlaceholder')}
-                  keyboardType="number-pad"
+                  keyboardType="default"
                   suffix={
                     <TouchableOpacity
                       onPress={() => setScannerVisible(true)}
@@ -851,7 +881,7 @@ export const AddEditProductScreen = ({ route, navigation }) => {
                     value={stockQuantity}
                     onChangeText={setStockQuantity}
                     placeholder="0"
-                    keyboardType="number-pad"
+                    keyboardType="decimal-pad"
                     containerStyle={styles.halfInputRight}
                   />
                 </View>
@@ -914,23 +944,36 @@ export const AddEditProductScreen = ({ route, navigation }) => {
         onBarcodeScanned={async code => {
           playBeepSound();
           setScannerVisible(false);
-          if (!isEditing) {
-            const existing = await productService.getProductByBarcode(code);
-            if (existing) {
-              if (!nameRef.current.trim() && !sellingPrice.trim()) {
-                loadExistingIntoForm(existing);
-              } else {
-                setBarcode(code);
-                setLookupStatus(null);
-                setMatchedExisting({ product: existing, matchedBy: 'barcode' });
-                scrollRef.current?.scrollTo({ y: 0, animated: true });
+          try {
+            if (!isEditing) {
+              const existing = await productService.getProductByBarcode(code);
+              if (!isMountedRef.current) {
+                return;
               }
+              if (existing) {
+                if (!nameRef.current.trim() && !sellingPriceRef.current.trim()) {
+                  loadExistingIntoForm(existing);
+                } else {
+                  setBarcode(code);
+                  setLookupStatus(null);
+                  setMatchedExisting({ product: existing, matchedBy: 'barcode' });
+                  scrollRef.current?.scrollTo({ y: 0, animated: true });
+                }
+                return;
+              }
+            }
+            if (!isMountedRef.current) {
               return;
             }
-          }
-          setBarcode(code);
-          if (!isEditing && !nameRef.current.trim()) {
-            runOnlineBarcodeLookup(code);
+            setBarcode(code);
+            if (!isEditing && !nameRef.current.trim()) {
+              runOnlineBarcodeLookup(code);
+            }
+          } catch (err) {
+            console.error('Failed to process scanned barcode:', err);
+            if (isMountedRef.current) {
+              setBarcode(code);
+            }
           }
         }}
         title={t('addEditProduct.scannerTitle')}

@@ -29,10 +29,33 @@ class InvoicePrintModule(reactContext: ReactApplicationContext) : ReactContextBa
                     return@runOnUiThread
                 }
 
-                val webView = WebView(reactApplicationContext)
+                val webView = WebView(activity)
+                webView.settings.javaScriptEnabled = false
                 var settled = false
+
+                fun cleanupWebView() {
+                    UiThreadUtil.runOnUiThread {
+                        try {
+                            webView.stopLoading()
+                            webView.destroy()
+                        } catch (_: Exception) {}
+                    }
+                }
+
                 webView.webViewClient = object : WebViewClient() {
                     override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean = false
+
+                    override fun onReceivedError(
+                        view: WebView?,
+                        request: WebResourceRequest?,
+                        error: WebResourceError?
+                    ) {
+                        if (!settled && request?.isForMainFrame == true) {
+                            settled = true
+                            cleanupWebView()
+                            promise.reject("PRINT_ERROR", error?.description?.toString() ?: "Failed to load invoice HTML")
+                        }
+                    }
 
                     override fun onPageFinished(view: WebView?, url: String?) {
                         if (settled) return
@@ -48,9 +71,11 @@ class InvoicePrintModule(reactContext: ReactApplicationContext) : ReactContextBa
                                 printManager.print(jobName, printAdapter, printAttributes)
                                 promise.resolve(true)
                             } else {
+                                cleanupWebView()
                                 promise.reject("PRINT_ERROR", "Android Print service is unavailable on this device")
                             }
                         } catch (err: Exception) {
+                            cleanupWebView()
                             promise.reject("PRINT_ERROR", err.message)
                         }
                     }

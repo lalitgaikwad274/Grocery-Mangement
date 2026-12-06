@@ -20,7 +20,7 @@ const LanguageContext = createContext({
 });
 
 const getNestedValue = (obj, path) => {
-  if (!obj || !path) {
+  if (!obj || typeof path !== 'string' || !path) {
     return undefined;
   }
   const parts = path.split('.');

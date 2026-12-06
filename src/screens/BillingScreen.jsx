@@ -34,6 +34,8 @@ import {
   ScanLine,
   Pencil,
 } from 'lucide-react-native';
+import Svg, { Path, Circle, Line } from 'react-native-svg';
+import { useFocusEffect } from '@react-navigation/native';
 import { colors, spacing, radii, typography, shadows, fonts, scaleToPixel } from '../theme';
 import { Button, Input, Card, Modal } from '../components/common';
 import { productService } from '../services/productService';
@@ -53,6 +55,7 @@ import {
 } from '../utils/units';
 import { ScannerModal } from './ScannerModal';
 import { playBeepSound } from '../utils/sound';
+import { sanitizePositiveDecimalInput } from '../utils/validation';
 import { useTranslation } from '../i18n';
 
 export const BillingScreen = ({ route, navigation }) => {
@@ -94,6 +97,17 @@ export const BillingScreen = ({ route, navigation }) => {
   const [summaryExpanded, setSummaryExpanded] = useState(false);
   const [lastScannedName, setLastScannedName] = useState('');
   const searchInputRef = useRef(null);
+  const searchFocusTimerRef = useRef(null);
+  const isMountedRef = useRef(true);
+
+  useEffect(() => {
+    return () => {
+      isMountedRef.current = false;
+      if (searchFocusTimerRef.current) {
+        clearTimeout(searchFocusTimerRef.current);
+      }
+    };
+  }, []);
 
   const loadPausedBills = useCallback(async () => {
     try {
@@ -105,17 +119,29 @@ export const BillingScreen = ({ route, navigation }) => {
   }, []);
 
   const loadSettings = useCallback(async () => {
-    const settings = await settingsService.getBillingSettings();
-    setBillingSettings(settings);
-    if (settings.defaultPaymentMethod) {
-      setPaymentMethod(settings.defaultPaymentMethod);
+    try {
+      const settings = await settingsService.getBillingSettings();
+      if (!isMountedRef.current) return;
+      setBillingSettings(settings || {});
+      if (settings?.defaultPaymentMethod) {
+        setPaymentMethod(settings.defaultPaymentMethod);
+      }
+    } catch (err) {
+      console.warn('Failed to load billing settings:', err);
     }
   }, []);
+
+  useFocusEffect(
+    useCallback(() => {
+      loadSettings();
+    }, [loadSettings])
+  );
 
   useEffect(() => {
     loadSettings();
     loadPausedBills();
     const sub = DeviceEventEmitter.addListener(PAUSED_BILLS_CHANGED_EVENT, list => {
+      if (!isMountedRef.current) return;
       if (Array.isArray(list)) {
         setPausedBills(
           [...list].sort((a, b) => (Number(b.pausedAt) || 0) - (Number(a.pausedAt) || 0))
@@ -128,28 +154,38 @@ export const BillingScreen = ({ route, navigation }) => {
   }, [loadSettings, loadPausedBills]);
 
   useEffect(() => {
-    if (route.params?.openScanner) {
+    if (route?.params?.openScanner) {
       setScannerVisible(true);
       navigation.setParams({ openScanner: undefined });
     }
-  }, [route.params?.openScanner, navigation]);
+  }, [route?.params?.openScanner, navigation]);
 
   useEffect(() => {
-    if (route.params?.openPausedBills) {
+    if (route?.params?.openPausedBills) {
       loadPausedBills();
       setPausedModalVisible(true);
       navigation.setParams({ openPausedBills: undefined });
     }
-  }, [route.params?.openPausedBills, loadPausedBills, navigation]);
+  }, [route?.params?.openPausedBills, loadPausedBills, navigation]);
 
   // Product Search autocomplete
   useEffect(() => {
     if (searchQuery.trim().length > 0) {
+      let active = true;
       const timer = setTimeout(async () => {
-        const results = await productService.getProducts({ search: searchQuery });
-        setSearchResults(results.slice(0, 6));
+        try {
+          const results = await productService.getProducts({ search: searchQuery });
+          if (active && isMountedRef.current) {
+            setSearchResults(results.slice(0, 6));
+          }
+        } catch (err) {
+          console.warn('Catalog search failed:', err);
+        }
       }, 150);
-      return () => clearTimeout(timer);
+      return () => {
+        active = false;
+        clearTimeout(timer);
+      };
     } else {
       setSearchResults([]);
     }
@@ -163,11 +199,21 @@ export const BillingScreen = ({ route, navigation }) => {
       return;
     }
 
+    let active = true;
     const timer = setTimeout(async () => {
-      const results = await productService.getProducts({ search: query });
-      setManualSuggestions(results.slice(0, 6));
+      try {
+        const results = await productService.getProducts({ search: query });
+        if (active && isMountedRef.current) {
+          setManualSuggestions(results.slice(0, 6));
+        }
+      } catch (err) {
+        console.warn('Manual autocomplete failed:', err);
+      }
     }, 150);
-    return () => clearTimeout(timer);
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
   }, [manualName, selectedManualProduct]);
 
   // Cart Calculations
@@ -206,6 +252,7 @@ export const BillingScreen = ({ route, navigation }) => {
         } else {
           // Add new item snapshot
           const newItem = {
+            cartItemId: `cart-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
             id: product.id,
             productId: product.id,
             barcode: product.barcode || '',
@@ -345,14 +392,14 @@ export const BillingScreen = ({ route, navigation }) => {
 
     if (
       !matchedProduct &&
-      (manualPrice.trim() === '' || Number.isNaN(parsedPrice) || parsedPrice < 0)
+      (manualPrice.trim() === '' || !Number.isFinite(parsedPrice) || parsedPrice < 0)
     ) {
       setManualError(t('billing.errValidPrice'));
       return;
     }
 
     const parsedQty = Number(manualQty);
-    if (manualQty.trim() === '' || Number.isNaN(parsedQty) || parsedQty <= 0) {
+    if (manualQty.trim() === '' || !Number.isFinite(parsedQty) || parsedQty <= 0) {
       setManualError(t('billing.errQtyGreaterZero'));
       return;
     }
@@ -381,6 +428,7 @@ export const BillingScreen = ({ route, navigation }) => {
         return [
           ...prevCart,
           {
+            cartItemId: `cart-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
             id: matchedProduct.id,
             productId: matchedProduct.id,
             barcode: matchedProduct.barcode || '',
@@ -402,6 +450,7 @@ export const BillingScreen = ({ route, navigation }) => {
     } else {
       const defaultTax = Number(billingSettings.defaultTaxRate) || 0;
       const manualItem = {
+        cartItemId: `manual-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
         id: `manual-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
         productId: '',
         barcode: '',
@@ -457,6 +506,7 @@ export const BillingScreen = ({ route, navigation }) => {
     setCart(prevCart => {
       const updated = [...prevCart];
       const item = updated[index];
+      if (!item) return prevCart;
       const newQty = Number(((Number(item.quantity) || 1) + delta).toFixed(3));
       if (newQty <= 0) {
         return prevCart.filter((_, i) => i !== index);
@@ -539,11 +589,15 @@ export const BillingScreen = ({ route, navigation }) => {
 
   // Update item discount
   const updateItemDiscount = (index, discountVal) => {
+    const cleaned = sanitizePositiveDecimalInput(discountVal);
+    const parsed = Number(cleaned);
     setCart(prevCart => {
       const updated = [...prevCart];
+      if (!updated[index]) return prevCart;
       updated[index] = {
         ...updated[index],
-        discount: Number(discountVal) || 0,
+        discountText: cleaned,
+        discount: Number.isFinite(parsed) && parsed >= 0 ? parsed : 0,
       };
       return updated;
     });
@@ -581,7 +635,7 @@ export const BillingScreen = ({ route, navigation }) => {
   }, [billingSettings.defaultPaymentMethod]);
 
   useEffect(() => {
-    const draft = route.params?.draftPayment;
+    const draft = route?.params?.draftPayment;
     if (!draft) {
       return;
     }
@@ -597,7 +651,7 @@ export const BillingScreen = ({ route, navigation }) => {
       setCustomerAddress(draft.customer.address || '');
     }
     navigation.setParams({ draftPayment: undefined });
-  }, [route.params?.draftPayment, navigation]);
+  }, [route?.params?.draftPayment, navigation]);
 
   useEffect(() => {
     const subscription = DeviceEventEmitter.addListener('BILL_COMPLETED', () => {
@@ -607,13 +661,13 @@ export const BillingScreen = ({ route, navigation }) => {
   }, [resetBillState]);
 
   useEffect(() => {
-    if (route.params?.startNewBill) {
+    if (route?.params?.startNewBill) {
       resetBillState();
       setScannerVisible(false);
       loadSettings();
       navigation.setParams({ startNewBill: undefined });
     }
-  }, [route.params?.startNewBill, resetBillState, loadSettings, navigation]);
+  }, [route?.params?.startNewBill, resetBillState, loadSettings, navigation]);
 
   // Clear entire cart with confirmation
   const handleClearCart = () => {
@@ -648,27 +702,36 @@ export const BillingScreen = ({ route, navigation }) => {
       return;
     }
 
-    const normalizedCart = normalizeCartItems(cart);
-    await pausedBillsService.pauseBill({
-      cart: normalizedCart,
-      billDiscount,
-      paymentMethod,
-      customer: {
-        name: customerName,
-        phone: customerPhone,
-        address: customerAddress,
-      },
-      totalAmount: billSummary.finalAmount,
-    });
-    resetBillState();
-    Alert.alert(t('billing.billPausedNoticeTitle'), t('billing.billPausedNoticeMsg'));
+    try {
+      const normalizedCart = normalizeCartItems(cart);
+      await pausedBillsService.pauseBill({
+        cart: normalizedCart,
+        billDiscount,
+        paymentMethod,
+        customer: {
+          name: customerName,
+          phone: customerPhone,
+          address: customerAddress,
+        },
+        totalAmount: billSummary.finalAmount,
+      });
+      resetBillState();
+      Alert.alert(t('billing.billPausedNoticeTitle'), t('billing.billPausedNoticeMsg'));
+    } catch (err) {
+      Alert.alert(t('common.error'), err.message || 'Unable to pause bill');
+    }
   };
 
   const applyResumedBill = pausedBill => {
     if (!pausedBill) {
       return;
     }
-    setCart(normalizeCartItems(pausedBill.cart || []));
+    setCart(
+      normalizeCartItems(pausedBill.cart || []).map((c, idx) => ({
+        ...c,
+        cartItemId: c.cartItemId || `${c.id}-${idx}-${Date.now()}`,
+      }))
+    );
     setBillDiscount(String(pausedBill.billDiscount || '0'));
     setPaymentMethod(pausedBill.paymentMethod || billingSettings.defaultPaymentMethod || 'cash');
     setCustomerName(pausedBill.customer?.name || '');
@@ -685,24 +748,28 @@ export const BillingScreen = ({ route, navigation }) => {
     }
 
     const performResume = async pauseActiveFirst => {
-      if (pauseActiveFirst && cart.length > 0) {
-        await pausedBillsService.pauseBill({
-          cart: normalizeCartItems(cart),
-          billDiscount,
-          paymentMethod,
-          customer: {
-            name: customerName,
-            phone: customerPhone,
-            address: customerAddress,
-          },
-          totalAmount: billSummary.finalAmount,
-        });
+      try {
+        if (pauseActiveFirst && cart.length > 0) {
+          await pausedBillsService.pauseBill({
+            cart: normalizeCartItems(cart),
+            billDiscount,
+            paymentMethod,
+            customer: {
+              name: customerName,
+              phone: customerPhone,
+              address: customerAddress,
+            },
+            totalAmount: billSummary.finalAmount,
+          });
+        }
+        const resumed = await pausedBillsService.resumePausedBill(pausedBill.id);
+        if (resumed) {
+          applyResumedBill(resumed);
+        }
+        setPausedModalVisible(false);
+      } catch (err) {
+        Alert.alert(t('common.error'), err.message || 'Unable to resume bill');
       }
-      const resumed = await pausedBillsService.resumePausedBill(pausedBill.id);
-      if (resumed) {
-        applyResumedBill(resumed);
-      }
-      setPausedModalVisible(false);
     };
 
     if (cart.length > 0) {
@@ -720,12 +787,19 @@ export const BillingScreen = ({ route, navigation }) => {
   };
 
   const handleDiscardPausedBill = pausedBill => {
+    if (!pausedBill) return;
     Alert.alert(t('billing.discardPausedTitle'), t('billing.discardPausedMsg'), [
       { text: t('common.cancel'), style: 'cancel' },
       {
         text: t('billing.discardBtn'),
         style: 'destructive',
-        onPress: () => pausedBillsService.removePausedBill(pausedBill.id),
+        onPress: async () => {
+          try {
+            await pausedBillsService.removePausedBill(pausedBill.id);
+          } catch (err) {
+            Alert.alert(t('common.error'), err.message || 'Unable to discard paused bill');
+          }
+        },
       },
     ]);
   };
@@ -999,7 +1073,7 @@ export const BillingScreen = ({ route, navigation }) => {
                 const itemImageUri = item?.imageUri || '';
                 const showItemImage = Boolean(itemImageUri && !failedImageUris[itemImageUri]);
                 return (
-                  <Card key={`${item.id}-${index}`} style={styles.cartItemCard}>
+                  <Card key={item.cartItemId || `${item.id}-${index}`} style={styles.cartItemCard}>
                     {/* Row 1: Thumb + Name/Rate + Line Total */}
                     <View style={styles.cartItemTop}>
                       {showItemImage ? (
@@ -1085,7 +1159,13 @@ export const BillingScreen = ({ route, navigation }) => {
                           <TextInput
                             placeholder="0"
                             placeholderTextColor={colors.textMuted}
-                            value={item.discount ? String(item.discount) : ''}
+                            value={
+                              item.discountText !== undefined
+                                ? item.discountText
+                                : item.discount
+                                  ? String(item.discount)
+                                  : ''
+                            }
                             onChangeText={val => updateItemDiscount(index, val)}
                             keyboardType="decimal-pad"
                             style={styles.itemDiscTextInput}
@@ -1107,14 +1187,49 @@ export const BillingScreen = ({ route, navigation }) => {
                 );
               })}
 
-              {/* Dashed Scan or Search Prompt Banner */}
+              {/* Add More Items Section */}
               <TouchableOpacity
-                style={styles.addMoreBannerBtn}
-                onPress={() => setShowManualForm(true)}
+                style={styles.addMoreSection}
+                onPress={() => setScannerVisible(true)}
                 activeOpacity={0.8}
               >
-                <ShoppingCart size={18} color={colors.primaryHover} />
-                <Text style={styles.addMoreBannerText}>{t('billing.addMoreBanner')}</Text>
+                <View style={styles.addMoreIllustrationWrap}>
+                  <Svg
+                    width={140}
+                    height={76}
+                    viewBox="0 0 140 76"
+                    style={styles.addMoreBlobSvg}
+                  >
+                    <Path
+                      d="M44 16 C56 8, 72 15, 78 13 C90 9, 108 16, 109 30 C118 33, 121 48, 110 56 C98 64, 80 58, 69 61 C55 66, 36 62, 32 49 C24 44, 24 27, 37 22 Z"
+                      fill="#D2EDE0"
+                      opacity={0.75}
+                    />
+                    <Circle cx={16} cy={52} r={2.2} fill="#BCE3D0" />
+                    <Circle cx={123} cy={29} r={2.8} fill="#BCE3D0" />
+                    <Line
+                      x1={47}
+                      y1={10}
+                      x2={53}
+                      y2={17}
+                      stroke={colors.primary}
+                      strokeWidth={2}
+                      strokeLinecap="round"
+                    />
+                    <Line
+                      x1={39}
+                      y1={19}
+                      x2={46}
+                      y2={22}
+                      stroke={colors.primary}
+                      strokeWidth={2}
+                      strokeLinecap="round"
+                    />
+                  </Svg>
+                  <ShoppingCart size={36} color={colors.primary} strokeWidth={2.2} />
+                </View>
+                <Text style={styles.addMoreTitle}>{t('billing.addMoreTitle')}</Text>
+                <Text style={styles.addMoreSubtitle}>{t('billing.addMoreSub')}</Text>
               </TouchableOpacity>
             </>
           )}
@@ -1413,7 +1528,12 @@ export const BillingScreen = ({ route, navigation }) => {
           onBarcodeScanned={handleBarcodeScanned}
           onSearchCatalog={() => {
             setScannerVisible(false);
-            setTimeout(() => searchInputRef.current?.focus(), 150);
+            if (searchFocusTimerRef.current) {
+              clearTimeout(searchFocusTimerRef.current);
+            }
+            searchFocusTimerRef.current = setTimeout(() => {
+              searchInputRef.current?.focus();
+            }, 150);
           }}
           billItemCount={cart.length}
           billTotalAmount={billSummary.finalAmount}
@@ -2060,24 +2180,37 @@ const styles = StyleSheet.create({
     paddingHorizontal: 2,
     textAlign: 'left',
   },
-  addMoreBannerBtn: {
-    flexDirection: 'row',
+  addMoreSection: {
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: colors.surface,
-    borderStyle: 'dashed',
-    borderWidth: 1.2,
-    borderColor: '#A7D7C2',
-    borderRadius: radii.lg,
-    paddingVertical: 15,
+    paddingVertical: spacing.xl,
     paddingHorizontal: spacing.lg,
-    marginBottom: spacing.md,
+    marginBottom: spacing.sm,
   },
-  addMoreBannerText: {
-    ...typography.bodyBold,
+  addMoreIllustrationWrap: {
+    width: 140,
+    height: 76,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: spacing.xs,
+  },
+  addMoreBlobSvg: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+  },
+  addMoreTitle: {
+    fontFamily: fonts.bold,
+    fontSize: 16,
     color: colors.text,
-    fontSize: 13.5,
-    marginLeft: spacing.sm,
+    textAlign: 'center',
+    marginBottom: 2,
+  },
+  addMoreSubtitle: {
+    fontFamily: fonts.regular,
+    fontSize: 13,
+    color: colors.textSecondary,
+    textAlign: 'center',
   },
   bottomSection: {
     backgroundColor: colors.background,

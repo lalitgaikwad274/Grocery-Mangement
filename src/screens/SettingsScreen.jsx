@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import {
   View,
   Text,
@@ -12,7 +12,7 @@ import {
 import { useFocusEffect } from '@react-navigation/native';
 import {
   Store,
-  Receipt,
+  ReceiptIndianRupee,
   Boxes,
   HardDriveDownload,
   Info,
@@ -27,6 +27,7 @@ import { Card, Input, Button, Badge } from '../components/common';
 import { settingsService } from '../services/settingsService';
 import { productService } from '../services/productService';
 import { useTranslation } from '../i18n';
+import { isValidUpiId } from '../utils/validation';
 
 const PAYMENT_OPTION_IDS = ['cash', 'upi', 'card', 'other'];
 
@@ -53,7 +54,21 @@ export const SettingsScreen = ({ navigation }) => {
 
   // Loading & Feedback
   const [loading, setLoading] = useState(false);
+  const [demoLoading, setDemoLoading] = useState(false);
   const [saveSuccess, setSaveSuccess] = useState(false);
+  const saveTimerRef = useRef(null);
+  const hasLoadedOnceRef = useRef(false);
+  const isMountedRef = useRef(true);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+      if (saveTimerRef.current) {
+        clearTimeout(saveTimerRef.current);
+      }
+    };
+  }, []);
 
   const loadSettings = useCallback(async () => {
     try {
@@ -77,7 +92,11 @@ export const SettingsScreen = ({ navigation }) => {
       setDefaultTaxRate(billing.defaultTaxRate || 0);
 
       setEnableStockTracking(inventory.enableStockTracking !== false);
-      setLowStockThreshold(String(inventory.lowStockThreshold || '5'));
+      setLowStockThreshold(
+        inventory.lowStockThreshold !== undefined && inventory.lowStockThreshold !== null
+          ? String(inventory.lowStockThreshold)
+          : '5'
+      );
     } catch (e) {
       console.error('Error loading settings:', e);
     }
@@ -85,50 +104,93 @@ export const SettingsScreen = ({ navigation }) => {
 
   useFocusEffect(
     useCallback(() => {
-      loadSettings();
+      if (!hasLoadedOnceRef.current) {
+        hasLoadedOnceRef.current = true;
+        loadSettings();
+      }
     }, [loadSettings])
   );
 
   const handleSaveAll = async () => {
+    const trimmedUpi = merchantUpiId.trim();
+    if (trimmedUpi && !isValidUpiId(trimmedUpi)) {
+      Alert.alert(t('common.error'), 'Please enter a valid UPI ID (e.g., merchant@okaxis).');
+      return;
+    }
+
+    const cleanPrefix =
+      billPrefix
+        .trim()
+        .toUpperCase()
+        .replace(/[^A-Z0-9_-]/g, '') || 'INV';
+    const parsedTax = Number(defaultTaxRate);
+    const safeTaxRate = Number.isFinite(parsedTax) && parsedTax >= 0 ? parsedTax : 0;
+    const parsedThreshold =
+      lowStockThreshold.trim() === '' ? 5 : Number(lowStockThreshold.trim());
+    const safeThreshold =
+      Number.isFinite(parsedThreshold) && parsedThreshold >= 0
+        ? Math.floor(parsedThreshold)
+        : 5;
+
     try {
       setLoading(true);
+      setBillPrefix(cleanPrefix);
+      setLowStockThreshold(String(safeThreshold));
+
       await Promise.all([
         settingsService.saveShopDetails({
           name: shopName.trim(),
           address: shopAddress.trim(),
           phone: shopPhone.trim(),
-          gstin: shopGstin.trim(),
-          merchantUpiId: merchantUpiId.trim(),
+          gstin: shopGstin.trim().toUpperCase(),
+          merchantUpiId: trimmedUpi,
           invoiceFooter: invoiceFooter.trim(),
         }),
         settingsService.saveBillingSettings({
           defaultPaymentMethod,
           currency: '₹',
-          billPrefix: billPrefix.trim() || 'INV',
+          billPrefix: cleanPrefix,
           allowItemDiscount,
           allowBillDiscount,
-          defaultTaxRate: Number(defaultTaxRate) || 0,
+          defaultTaxRate: safeTaxRate,
         }),
         settingsService.saveInventorySettings({
           enableStockTracking,
-          lowStockThreshold: Number(lowStockThreshold) || 5,
+          lowStockThreshold: safeThreshold,
         }),
       ]);
 
+      if (!isMountedRef.current) {
+        return;
+      }
       setSaveSuccess(true);
-      setTimeout(() => setSaveSuccess(false), 2500);
+      if (saveTimerRef.current) {
+        clearTimeout(saveTimerRef.current);
+      }
+      saveTimerRef.current = setTimeout(() => {
+        if (isMountedRef.current) {
+          setSaveSuccess(false);
+        }
+      }, 2500);
       Alert.alert(t('settings.savedAlertTitle'), t('settings.savedAlertMsg'));
     } catch (err) {
-      Alert.alert(t('common.error'), err.message || t('settings.saveFailedMsg'));
+      if (isMountedRef.current) {
+        Alert.alert(t('common.error'), err.message || t('settings.saveFailedMsg'));
+      }
     } finally {
-      setLoading(false);
+      if (isMountedRef.current) {
+        setLoading(false);
+      }
     }
   };
 
   const handleLoadDemoProducts = async () => {
     try {
-      setLoading(true);
+      setDemoLoading(true);
       const count = await productService.loadDemoProducts();
+      if (!isMountedRef.current) {
+        return;
+      }
       Alert.alert(
         t('settings.sampleLoadedTitle'),
         count > 0
@@ -136,9 +198,13 @@ export const SettingsScreen = ({ navigation }) => {
           : t('settings.sampleAlreadyExists')
       );
     } catch (e) {
-      Alert.alert(t('common.error'), t('settings.demoLoadFailed'));
+      if (isMountedRef.current) {
+        Alert.alert(t('common.error'), t('settings.demoLoadFailed'));
+      }
     } finally {
-      setLoading(false);
+      if (isMountedRef.current) {
+        setDemoLoading(false);
+      }
     }
   };
 
@@ -237,7 +303,7 @@ export const SettingsScreen = ({ navigation }) => {
         {/* 2. BILLING SETTINGS */}
         <Card style={styles.sectionCard}>
           <View style={styles.sectionHeader}>
-            <Receipt size={20} color={colors.primary} />
+            <ReceiptIndianRupee size={20} color={colors.primary} />
             <Text style={styles.sectionTitle}>{t('settings.billingSectionTitle')}</Text>
           </View>
 
@@ -361,7 +427,8 @@ export const SettingsScreen = ({ navigation }) => {
             onPress={handleLoadDemoProducts}
             variant="secondary"
             size="md"
-            loading={loading}
+            loading={demoLoading}
+            disabled={loading}
           />
         </Card>
 
@@ -385,6 +452,7 @@ export const SettingsScreen = ({ navigation }) => {
           size="lg"
           icon={<Save size={20} color={colors.textInverse} />}
           loading={loading}
+          disabled={demoLoading}
           style={styles.saveButton}
         />
       </ScrollView>
