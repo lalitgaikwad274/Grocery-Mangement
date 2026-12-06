@@ -15,7 +15,7 @@ import {
   ScanLine,
   Bell,
   Package,
-  Wallet,
+  BarChart3,
   ReceiptIndianRupee,
   ChevronRight,
   Sparkles,
@@ -200,7 +200,11 @@ export const HomeScreen = ({ navigation }) => {
         ) : (
           <>
             {/* Today's Sale Hero Card */}
-            <View style={[styles.heroCard, shadows.card]}>
+            <TouchableOpacity
+              style={[styles.heroCard, shadows.card]}
+              onPress={() => navigation.navigate('SalesAnalytics')}
+              activeOpacity={0.92}
+            >
           <View style={styles.heroTopRow}>
             <View style={styles.todayPill}>
               <View style={styles.todayDot} />
@@ -217,7 +221,22 @@ export const HomeScreen = ({ navigation }) => {
             </TouchableOpacity>
           </View>
 
-          <Text style={styles.heroAmount}>₹{formatRupeeAmount(stats.todaySales)}</Text>
+          <View style={styles.heroAmountRow}>
+            <Text style={styles.heroAmount}>₹{formatRupeeAmount(stats.todaySales)}</Text>
+
+            {stats.dueCount > 0 ? (
+              <TouchableOpacity
+                style={styles.duePill}
+                onPress={() => navigation.navigate('History', { filterStatus: 'pending' })}
+                activeOpacity={0.75}
+              >
+                <Text style={styles.duePillText}>
+                  {t('home.dueCount', { count: stats.dueCount })}
+                </Text>
+                <ChevronRight size={13} color="#B45309" />
+              </TouchableOpacity>
+            ) : null}
+          </View>
 
           <View style={styles.heroDivider} />
 
@@ -246,7 +265,7 @@ export const HomeScreen = ({ navigation }) => {
               </View>
             </View>
           </View>
-        </View>
+        </TouchableOpacity>
 
         {/* Quick Action Tiles */}
         <View style={styles.actionRow}>
@@ -304,15 +323,14 @@ export const HomeScreen = ({ navigation }) => {
 
           <TouchableOpacity
             style={[styles.quickTile, styles.quickTileLight, styles.quickTileLast, shadows.card]}
-            onPress={() => navigation.navigate('History', { filterStatus: 'pending' })}
+            onPress={() => navigation.navigate('SalesAnalytics')}
             activeOpacity={0.85}
           >
             <View style={styles.quickTileIconWrap}>
-              <Wallet size={22} color={colors.text} strokeWidth={2} />
-              {stats.dueCount > 0 && <View style={styles.dueTileDot} />}
+              <BarChart3 size={22} color={colors.text} strokeWidth={2} />
             </View>
             <Text style={styles.quickTileText} numberOfLines={2}>
-              {t('home.dueLabel')}
+              {t('home.analyticsLabel')}
             </Text>
           </TouchableOpacity>
         </View>
@@ -561,14 +579,19 @@ const styles = StyleSheet.create({
     fontSize: 12,
     marginRight: 2,
   },
+  heroAmountRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginTop: 2,
+    marginBottom: spacing.md,
+  },
   heroAmount: {
     ...typography.priceLarge,
     color: colors.text,
     fontSize: 36,
     lineHeight: 44,
     letterSpacing: -0.5,
-    marginTop: 2,
-    marginBottom: spacing.md,
   },
   heroDivider: {
     height: 1,
@@ -585,7 +608,24 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     flex: 1,
     flexWrap: 'wrap',
-    justifyContent: 'space-between'
+    justifyContent: 'space-between',
+  },
+  duePill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#FEF3C7',
+    paddingHorizontal: spacing.sm + 2,
+    paddingVertical: 5,
+    borderRadius: radii.full,
+    borderWidth: 1,
+    borderColor: '#FDE68A',
+    marginLeft: spacing.sm,
+  },
+  duePillText: {
+    ...typography.captionBold,
+    color: '#B45309',
+    fontSize: 12,
+    marginRight: 2,
   },
   breakdownItem: {
     flexDirection: 'row',

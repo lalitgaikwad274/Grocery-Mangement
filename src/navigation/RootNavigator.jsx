@@ -23,6 +23,7 @@ import { BackupRestoreScreen } from '../screens/BackupRestoreScreen';
 import { AddEditProductScreen } from '../screens/AddEditProductScreen';
 import { BillDetailsScreen } from '../screens/BillDetailsScreen';
 import { PaymentScreen } from '../screens/PaymentScreen';
+import { SalesAnalyticsScreen } from '../screens/SalesAnalyticsScreen';
 
 const Tab = createBottomTabNavigator();
 const RootStack = createNativeStackNavigator();
@@ -177,6 +178,7 @@ export const RootNavigator = ({ isSplashVisible = false }) => {
         <RootStack.Screen name="Payment" component={PaymentScreen} />
         <RootStack.Screen name="AddEditProduct" component={AddEditProductScreen} />
         <RootStack.Screen name="BillDetails" component={BillDetailsScreen} />
+        <RootStack.Screen name="SalesAnalytics" component={SalesAnalyticsScreen} />
       </RootStack.Navigator>
     </NavigationContainer>
   );

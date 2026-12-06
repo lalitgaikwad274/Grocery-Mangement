@@ -641,6 +641,282 @@ class BillingService {
       };
     }
   }
+
+  /**
+   * Compute sales analytics (revenue, comparison vs previous period, chart buckets,
+   * payments breakdown, units sold, estimated profit, and top products) for a range.
+   * @param {'today'|'7d'|'30d'|'month'|'all'} range
+   */
+  async getSalesAnalytics(range = 'today') {
+    const emptyResult = {
+      range,
+      totalSales: 0,
+      totalBills: 0,
+      avgBill: 0,
+      unitsSold: 0,
+      estimatedProfit: 0,
+      comparisonPercent: null,
+      comparisonPeriodKey: null,
+      collectedAmount: 0,
+      collectedCount: 0,
+      dueAmount: 0,
+      dueCount: 0,
+      chartBuckets: [],
+      topProducts: [],
+    };
+
+    try {
+      const now = new Date();
+      const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 0, 0, 0, 0).getTime();
+      const endOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 23, 59, 59, 999).getTime();
+      const DAY_MS = 24 * 60 * 60 * 1000;
+
+      let startMs = null;
+      let endMs = endOfToday;
+      let prevStartMs = null;
+      let prevEndMs = null;
+      let comparisonPeriodKey = null;
+
+      if (range === 'today') {
+        startMs = startOfToday;
+        prevStartMs = startOfToday - DAY_MS;
+        prevEndMs = startOfToday - 1;
+        comparisonPeriodKey = 'yesterday';
+      } else if (range === '7d') {
+        startMs = startOfToday - 6 * DAY_MS;
+        prevStartMs = startMs - 7 * DAY_MS;
+        prevEndMs = startMs - 1;
+        comparisonPeriodKey = 'prev7d';
+      } else if (range === '30d') {
+        startMs = startOfToday - 29 * DAY_MS;
+        prevStartMs = startMs - 30 * DAY_MS;
+        prevEndMs = startMs - 1;
+        comparisonPeriodKey = 'prev30d';
+      } else if (range === 'month') {
+        startMs = new Date(now.getFullYear(), now.getMonth(), 1, 0, 0, 0, 0).getTime();
+        prevStartMs = new Date(now.getFullYear(), now.getMonth() - 1, 1, 0, 0, 0, 0).getTime();
+        prevEndMs = startMs - 1;
+        comparisonPeriodKey = 'lastMonth';
+      }
+
+      const currentConditions = [Q.where('payment_status', Q.notEq('cancelled'))];
+      if (startMs !== null) {
+        currentConditions.push(Q.where('created_at', Q.between(startMs, endMs)));
+      }
+
+      const bills = await this.getBillsCollection()
+        .query(...currentConditions, Q.sortBy('created_at', Q.desc))
+        .fetch();
+
+      let comparisonPercent = null;
+      if (prevStartMs !== null && prevEndMs !== null) {
+        const prevBills = await this.getBillsCollection()
+          .query(
+            Q.where('payment_status', Q.notEq('cancelled')),
+            Q.where('created_at', Q.between(prevStartMs, prevEndMs))
+          )
+          .fetch();
+        const prevSalesPaise = prevBills.reduce((acc, b) => acc + toPaise(b.finalAmount), 0);
+        const curSalesPaise = bills.reduce((acc, b) => acc + toPaise(b.finalAmount), 0);
+        if (prevSalesPaise > 0) {
+          comparisonPercent = Math.round(((curSalesPaise - prevSalesPaise) / prevSalesPaise) * 100);
+        }
+      }
+
+      let totalSalesPaise = 0;
+      let collectedPaise = 0;
+      let collectedCount = 0;
+      let duePaise = 0;
+      let dueCount = 0;
+
+      bills.forEach(bill => {
+        const amtPaise = toPaise(bill.finalAmount);
+        totalSalesPaise += amtPaise;
+        if ((bill.paymentStatus || '').toLowerCase() === 'pending') {
+          duePaise += amtPaise;
+          dueCount += 1;
+        } else {
+          collectedPaise += amtPaise;
+          collectedCount += 1;
+        }
+      });
+
+      const totalBills = bills.length;
+      const avgBill = totalBills > 0 ? toRupees(Math.round(totalSalesPaise / totalBills)) : 0;
+
+      // Build chart buckets
+      let buckets = [];
+      if (range === 'today') {
+        const defs = [
+          { label: '9a', match: h => h < 11 },
+          { label: '11a', match: h => h >= 11 && h < 13 },
+          { label: '1p', match: h => h >= 13 && h < 15 },
+          { label: '3p', match: h => h >= 15 && h < 17 },
+          { label: '5p', match: h => h >= 17 && h < 19 },
+          { label: '7p', match: h => h >= 19 },
+        ];
+        buckets = defs.map(d => ({ label: d.label, paise: 0, match: d.match }));
+        bills.forEach(bill => {
+          const ts = bill.createdAt instanceof Date ? bill.createdAt.getTime() : Number(bill.createdAt);
+          const hour = new Date(ts).getHours();
+          const bucket = buckets.find(b => b.match(hour));
+          if (bucket) {
+            bucket.paise += toPaise(bill.finalAmount);
+          }
+        });
+      } else if (range === '7d') {
+        const dayNames = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+        buckets = Array.from({ length: 7 }, (_, i) => {
+          const dStart = startOfToday - (6 - i) * DAY_MS;
+          const d = new Date(dStart);
+          return { label: dayNames[d.getDay()], start: dStart, end: dStart + DAY_MS - 1, paise: 0 };
+        });
+        bills.forEach(bill => {
+          const ts = bill.createdAt instanceof Date ? bill.createdAt.getTime() : Number(bill.createdAt);
+          const bucket = buckets.find(b => ts >= b.start && ts <= b.end);
+          if (bucket) {
+            bucket.paise += toPaise(bill.finalAmount);
+          }
+        });
+      } else if (range === '30d') {
+        buckets = Array.from({ length: 6 }, (_, i) => {
+          const bStart = startOfToday - (29 - i * 5) * DAY_MS;
+          const bEnd = i === 5 ? endOfToday : bStart + 5 * DAY_MS - 1;
+          const d = new Date(bStart);
+          const label = `${d.getDate()}/${d.getMonth() + 1}`;
+          return { label, start: bStart, end: bEnd, paise: 0 };
+        });
+        bills.forEach(bill => {
+          const ts = bill.createdAt instanceof Date ? bill.createdAt.getTime() : Number(bill.createdAt);
+          const bucket = buckets.find(b => ts >= b.start && ts <= b.end);
+          if (bucket) {
+            bucket.paise += toPaise(bill.finalAmount);
+          }
+        });
+      } else if (range === 'month') {
+        const daysInMonth = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate();
+        const weekDefs = [
+          { label: 'W1', min: 1, max: 7 },
+          { label: 'W2', min: 8, max: 14 },
+          { label: 'W3', min: 15, max: 21 },
+          { label: 'W4', min: 22, max: 28 },
+        ];
+        if (daysInMonth > 28) {
+          weekDefs.push({ label: 'W5', min: 29, max: daysInMonth });
+        }
+        buckets = weekDefs.map(w => ({ ...w, paise: 0 }));
+        bills.forEach(bill => {
+          const ts = bill.createdAt instanceof Date ? bill.createdAt.getTime() : Number(bill.createdAt);
+          const day = new Date(ts).getDate();
+          const bucket = buckets.find(b => day >= b.min && day <= b.max);
+          if (bucket) {
+            bucket.paise += toPaise(bill.finalAmount);
+          }
+        });
+      } else {
+        const monthNames = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+        buckets = Array.from({ length: 6 }, (_, i) => {
+          const d = new Date(now.getFullYear(), now.getMonth() - (5 - i), 1);
+          const mStart = new Date(d.getFullYear(), d.getMonth(), 1, 0, 0, 0, 0).getTime();
+          const mEnd = new Date(d.getFullYear(), d.getMonth() + 1, 0, 23, 59, 59, 999).getTime();
+          return { label: monthNames[d.getMonth()], start: mStart, end: mEnd, paise: 0 };
+        });
+        bills.forEach(bill => {
+          const ts = bill.createdAt instanceof Date ? bill.createdAt.getTime() : Number(bill.createdAt);
+          const bucket = buckets.find(b => ts >= b.start && ts <= b.end);
+          if (bucket) {
+            bucket.paise += toPaise(bill.finalAmount);
+          }
+        });
+      }
+
+      const maxBucketPaise = buckets.reduce((m, b) => Math.max(m, b.paise), 0);
+      const chartBuckets = buckets.map(b => ({
+        label: b.label,
+        value: toRupees(b.paise),
+        ratio: maxBucketPaise > 0 ? b.paise / maxBucketPaise : 0,
+        isPeak: maxBucketPaise > 0 && b.paise === maxBucketPaise,
+      }));
+
+      // Aggregate bill items for units sold, estimated profit, and top products
+      const billIds = bills.map(b => b.id);
+      const billItems = [];
+      for (let i = 0; i < billIds.length; i += 400) {
+        const chunk = billIds.slice(i, i + 400);
+        if (chunk.length > 0) {
+          const rows = await this.getBillItemsCollection()
+            .query(Q.where('bill_id', Q.oneOf(chunk)))
+            .fetch();
+          billItems.push(...rows);
+        }
+      }
+
+      let unitsSold = 0;
+      let estimatedProfitPaise = 0;
+      const productMap = new Map();
+
+      billItems.forEach(item => {
+        const qty = Number(item.quantity) || 0;
+        const lineTotalPaise = toPaise(item.total);
+        const lineTaxPaise = toPaise(item.taxAmount);
+        const purchasePrice = Number(item.purchasePrice) || 0;
+
+        unitsSold += qty;
+
+        if (purchasePrice > 0 && qty > 0) {
+          const costPaise = Math.round(toPaise(purchasePrice) * qty);
+          const netRevenuePaise = Math.max(0, lineTotalPaise - lineTaxPaise);
+          estimatedProfitPaise += netRevenuePaise - costPaise;
+        }
+
+        const key = item.productId || item.productName || 'unknown';
+        const existing = productMap.get(key) || {
+          id: key,
+          name: item.productName || 'Unnamed product',
+          revenuePaise: 0,
+          units: 0,
+        };
+        existing.revenuePaise += lineTotalPaise;
+        existing.units += qty;
+        productMap.set(key, existing);
+      });
+
+      const sortedProducts = Array.from(productMap.values()).sort(
+        (a, b) => b.revenuePaise - a.revenuePaise
+      );
+      const maxProductRevenuePaise =
+        sortedProducts.length > 0 ? sortedProducts[0].revenuePaise : 0;
+
+      const topProducts = sortedProducts.map(p => ({
+        id: p.id,
+        name: p.name,
+        revenue: toRupees(p.revenuePaise),
+        units: Math.round(p.units * 1000) / 1000,
+        shareRatio:
+          maxProductRevenuePaise > 0 ? p.revenuePaise / maxProductRevenuePaise : 0,
+      }));
+
+      return {
+        range,
+        totalSales: toRupees(totalSalesPaise),
+        totalBills,
+        avgBill,
+        unitsSold: Math.round(unitsSold * 1000) / 1000,
+        estimatedProfit: toRupees(estimatedProfitPaise),
+        comparisonPercent,
+        comparisonPeriodKey,
+        collectedAmount: toRupees(collectedPaise),
+        collectedCount,
+        dueAmount: toRupees(duePaise),
+        dueCount,
+        chartBuckets,
+        topProducts,
+      };
+    } catch (error) {
+      console.error('Error calculating sales analytics:', error);
+      return emptyResult;
+    }
+  }
 }
 
 export const billingService = new BillingService();
