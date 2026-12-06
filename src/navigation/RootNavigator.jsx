@@ -1,8 +1,9 @@
 import React, { useEffect, useRef } from 'react';
-import { Animated, StyleSheet, Platform } from 'react-native';
+import { Animated, StyleSheet, Text, StatusBar } from 'react-native';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { NavigationContainer } from '@react-navigation/native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   Home,
   ReceiptText,
@@ -10,7 +11,7 @@ import {
   Clock,
   Settings as SettingsIcon,
 } from 'lucide-react-native';
-import { colors, typography, shadows } from '../theme';
+import { colors, typography, fonts, radii } from '../theme';
 import { useTranslation } from '../i18n';
 
 import { HomeScreen } from '../screens/HomeScreen';
@@ -41,7 +42,7 @@ const SettingsStackNavigator = () => {
           title: t('tabs.backupRestoreTitle'),
           headerTintColor: colors.primary,
           headerTitleStyle: { ...typography.h3, color: colors.text },
-          headerStyle: { backgroundColor: colors.surface },
+          headerStyle: { backgroundColor: colors.background },
         }}
       />
     </SettingsStack.Navigator>
@@ -54,31 +55,26 @@ const AnimatedTabIcon = ({ Icon, focused, color }) => {
   useEffect(() => {
     Animated.spring(progress, {
       toValue: focused ? 1 : 0,
-      friction: 7,
-      tension: 100,
+      friction: 8,
+      tension: 120,
       useNativeDriver: true,
     }).start();
   }, [focused, progress]);
 
-  const translateY = progress.interpolate({
-    inputRange: [0, 1],
-    outputRange: [0, -8],
-  });
-
   const scale = progress.interpolate({
     inputRange: [0, 1],
-    outputRange: [1, 1.08],
+    outputRange: [0.96, 1],
   });
 
   return (
     <Animated.View
       style={[
         styles.tabIconWrapper,
-        focused && [styles.tabIconActive, shadows.button],
-        { transform: [{ translateY }, { scale }] },
+        focused && styles.tabIconActive,
+        { transform: [{ scale }] },
       ]}
     >
-      <Icon size={focused ? 21 : 20} color={focused ? colors.textInverse : color} />
+      <Icon size={focused ? 19 : 20} color={focused ? colors.textInverse : color} />
     </Animated.View>
   );
 };
@@ -87,17 +83,34 @@ const renderTabIcon = IconComponent => ({ color, focused }) => (
   <AnimatedTabIcon Icon={IconComponent} focused={focused} color={color} />
 );
 
+const renderTabLabel = label => ({ focused, color }) => (
+  <Text
+    numberOfLines={1}
+    style={[styles.tabBarLabel, { color }, focused && styles.tabBarLabelActive]}
+  >
+    {label}
+  </Text>
+);
+
 const TabNavigator = () => {
   const { t } = useTranslation();
+  const insets = useSafeAreaInsets();
+  const bottomPadding = Math.max(insets.bottom, 10);
 
   return (
     <Tab.Navigator
       screenOptions={{
         headerShown: false,
+        tabBarHideOnKeyboard: true,
         tabBarActiveTintColor: colors.primary,
         tabBarInactiveTintColor: colors.textSecondary,
-        tabBarStyle: styles.tabBar,
-        tabBarLabelStyle: styles.tabBarLabel,
+        tabBarStyle: [
+          styles.tabBar,
+          {
+            height: 58 + bottomPadding,
+            paddingBottom: bottomPadding,
+          },
+        ],
         tabBarItemStyle: styles.tabBarItem,
       }}
     >
@@ -105,7 +118,7 @@ const TabNavigator = () => {
         name="Home"
         component={HomeScreen}
         options={{
-          tabBarLabel: t('tabs.home'),
+          tabBarLabel: renderTabLabel(t('tabs.home')),
           tabBarIcon: renderTabIcon(Home),
         }}
       />
@@ -114,7 +127,7 @@ const TabNavigator = () => {
         name="Billing"
         component={BillingScreen}
         options={{
-          tabBarLabel: t('tabs.billing'),
+          tabBarLabel: renderTabLabel(t('tabs.billing')),
           tabBarIcon: renderTabIcon(ReceiptText),
         }}
       />
@@ -123,7 +136,7 @@ const TabNavigator = () => {
         name="Products"
         component={ProductsScreen}
         options={{
-          tabBarLabel: t('tabs.products'),
+          tabBarLabel: renderTabLabel(t('tabs.products')),
           tabBarIcon: renderTabIcon(Package),
         }}
       />
@@ -132,7 +145,7 @@ const TabNavigator = () => {
         name="History"
         component={HistoryScreen}
         options={{
-          tabBarLabel: t('tabs.history'),
+          tabBarLabel: renderTabLabel(t('tabs.history')),
           tabBarIcon: renderTabIcon(Clock),
         }}
       />
@@ -141,7 +154,7 @@ const TabNavigator = () => {
         name="Settings"
         component={SettingsStackNavigator}
         options={{
-          tabBarLabel: t('tabs.settings'),
+          tabBarLabel: renderTabLabel(t('tabs.settings')),
           tabBarIcon: renderTabIcon(SettingsIcon),
         }}
       />
@@ -149,9 +162,16 @@ const TabNavigator = () => {
   );
 };
 
-export const RootNavigator = () => {
+export const RootNavigator = ({ isSplashVisible = false }) => {
+  const statusBarBg = isSplashVisible ? '#FFFFFF' : colors.background;
+
   return (
     <NavigationContainer>
+      <StatusBar
+        barStyle="dark-content"
+        backgroundColor={statusBarBg}
+        translucent={false}
+      />
       <RootStack.Navigator screenOptions={{ headerShown: false }}>
         <RootStack.Screen name="MainTabs" component={TabNavigator} />
         <RootStack.Screen name="Payment" component={PaymentScreen} />
@@ -166,32 +186,34 @@ const styles = StyleSheet.create({
   tabBar: {
     backgroundColor: colors.surface,
     borderTopWidth: 1,
-    borderTopColor: colors.borderLight,
-    height: Platform.OS === 'ios' ? 86 : 66,
-    paddingBottom: Platform.OS === 'ios' ? 24 : 8,
-    paddingTop: 10,
-    overflow: 'visible',
+    borderTopColor: '#E5EFEA',
+    paddingTop: 8,
     elevation: 8,
     shadowColor: '#000000',
     shadowOffset: { width: 0, height: -2 },
-    shadowOpacity: 0.05,
-    shadowRadius: 6,
+    shadowOpacity: 0.04,
+    shadowRadius: 8,
   },
   tabBarLabel: {
-    ...typography.captionBold,
-    fontSize: 11,
-    marginTop: 2,
+    fontFamily: fonts.medium,
+    fontSize: 11.5,
+    lineHeight: 14,
+    marginTop: 4,
+  },
+  tabBarLabelActive: {
+    fontFamily: fonts.bold,
   },
   tabBarItem: {
-    paddingVertical: 2,
-    overflow: 'visible',
+    justifyContent: 'center',
+    alignItems: 'center',
+    paddingVertical: 0,
   },
   tabIconWrapper: {
     alignItems: 'center',
     justifyContent: 'center',
-    width: 42,
-    height: 36,
-    borderRadius: 13,
+    width: 56,
+    height: 32,
+    borderRadius: radii.full,
   },
   tabIconActive: {
     backgroundColor: colors.primary,

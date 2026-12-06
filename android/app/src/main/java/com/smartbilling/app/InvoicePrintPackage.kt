@@ -7,7 +7,11 @@ import com.facebook.react.uimanager.ViewManager
 
 class InvoicePrintPackage : ReactPackage {
     override fun createNativeModules(reactContext: ReactApplicationContext): List<NativeModule> {
-        return listOf(InvoicePrintModule(reactContext))
+        return listOf(
+            InvoicePrintModule(reactContext),
+            ProductImageModule(reactContext),
+            SoundModule(reactContext)
+        )
     }
 
     override fun createViewManagers(reactContext: ReactApplicationContext): List<ViewManager<*, *>> {

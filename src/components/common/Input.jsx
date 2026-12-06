@@ -17,6 +17,7 @@ export const Input = ({
   numberOfLines = 1,
   editable = true,
   onClear,
+  inputRef,
   style,
   inputStyle,
   containerStyle,
@@ -45,6 +46,7 @@ export const Input = ({
         {prefix ? <View style={styles.prefix}>{prefix}</View> : null}
 
         <TextInput
+          ref={inputRef}
           style={[
             styles.textInput,
             !editable && styles.textInputDisabled,

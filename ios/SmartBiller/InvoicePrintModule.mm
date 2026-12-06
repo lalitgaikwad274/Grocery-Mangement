@@ -1,4 +1,5 @@
 #import "InvoicePrintModule.h"
+#import <AudioToolbox/AudioToolbox.h>
 #import <UIKit/UIKit.h>
 #import <WebKit/WebKit.h>
 
@@ -241,6 +242,113 @@ RCT_EXPORT_METHOD(printHtml:(NSString *)html
       }
     });
   }];
+}
+
+@end
+
+@interface ProductImageModule : NSObject <RCTBridgeModule>
+@end
+
+@implementation ProductImageModule
+
+RCT_EXPORT_MODULE();
+
+RCT_EXPORT_METHOD(processProductImage:(NSString *)sourceUri
+                  destPath:(NSString *)destPath
+                  targetSize:(NSInteger)targetSize
+                  resolver:(RCTPromiseResolveBlock)resolve
+                  rejecter:(RCTPromiseRejectBlock)reject)
+{
+  dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
+    @autoreleasepool {
+      NSInteger safeSize = targetSize > 0 ? targetSize : 192;
+      NSString *srcPath = sourceUri;
+      if ([sourceUri hasPrefix:@"file://"]) {
+        NSURL *fileURL = [NSURL URLWithString:sourceUri];
+        if (fileURL.path.length > 0) {
+          srcPath = fileURL.path;
+        } else {
+          srcPath = [sourceUri substringFromIndex:7];
+        }
+      }
+
+      UIImage *image = [UIImage imageWithContentsOfFile:srcPath];
+      if (!image || image.size.width <= 0 || image.size.height <= 0) {
+        reject(@"IMAGE_ERROR", @"Failed to load source image", nil);
+        return;
+      }
+
+      CGFloat side = (CGFloat)safeSize;
+      CGFloat imgW = image.size.width;
+      CGFloat imgH = image.size.height;
+      CGFloat scale = MAX(side / imgW, side / imgH);
+      CGFloat drawW = imgW * scale;
+      CGFloat drawH = imgH * scale;
+      CGRect drawRect = CGRectMake((side - drawW) / 2.0, (side - drawH) / 2.0, drawW, drawH);
+
+      UIGraphicsImageRendererFormat *format = [UIGraphicsImageRendererFormat defaultFormat];
+      format.scale = 1.0;
+      format.opaque = YES;
+      UIGraphicsImageRenderer *renderer =
+          [[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(side, side) format:format];
+
+      UIImage *squareImage = [renderer imageWithActions:^(UIGraphicsImageRendererContext *ctx) {
+        [[UIColor whiteColor] setFill];
+        [ctx fillRect:CGRectMake(0, 0, side, side)];
+        [image drawInRect:drawRect];
+      }];
+
+      NSData *jpegData = UIImageJPEGRepresentation(squareImage, 0.85);
+      if (!jpegData) {
+        reject(@"IMAGE_ERROR", @"Failed to encode JPEG product image", nil);
+        return;
+      }
+
+      NSString *cleanDest = destPath;
+      if ([destPath hasPrefix:@"file://"]) {
+        NSURL *destURL = [NSURL URLWithString:destPath];
+        cleanDest = destURL.path.length > 0 ? destURL.path : [destPath substringFromIndex:7];
+      }
+
+      NSString *parentDir = [cleanDest stringByDeletingLastPathComponent];
+      NSError *dirError = nil;
+      if (parentDir.length > 0 && ![[NSFileManager defaultManager] fileExistsAtPath:parentDir]) {
+        [[NSFileManager defaultManager] createDirectoryAtPath:parentDir
+                                  withIntermediateDirectories:YES
+                                                   attributes:nil
+                                                        error:&dirError];
+        if (dirError != nil) {
+          reject(@"IMAGE_ERROR", dirError.localizedDescription ?: @"Failed to create directory", dirError);
+          return;
+        }
+      }
+
+      NSError *writeError = nil;
+      BOOL ok = [jpegData writeToFile:cleanDest options:NSDataWritingAtomic error:&writeError];
+      if (!ok) {
+        reject(@"IMAGE_ERROR", writeError.localizedDescription ?: @"Failed to save product image", writeError);
+        return;
+      }
+
+      resolve(cleanDest);
+    }
+  });
+}
+
+@end
+
+@interface SoundModule : NSObject <RCTBridgeModule>
+@end
+
+@implementation SoundModule
+
+RCT_EXPORT_MODULE();
+
+RCT_EXPORT_METHOD(playBeep)
+{
+  dispatch_async(dispatch_get_main_queue(), ^{
+    AudioServicesPlaySystemSound(1057);
+  });
 }
 
 @end

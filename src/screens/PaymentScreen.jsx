@@ -458,6 +458,7 @@ const styles = StyleSheet.create({
   },
   container: {
     flex: 1,
+    backgroundColor: colors.background,
   },
   flex: {
     flex: 1,
@@ -467,15 +468,17 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     paddingHorizontal: spacing.lg,
     paddingVertical: spacing.md,
-    backgroundColor: colors.surface,
+    backgroundColor: colors.background,
     borderBottomWidth: 1,
-    borderBottomColor: colors.borderLight,
+    borderBottomColor: '#DDF0E6',
   },
   backButton: {
     width: 38,
     height: 38,
     borderRadius: radii.md,
-    backgroundColor: colors.surfaceMuted,
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: '#DDF0E6',
     alignItems: 'center',
     justifyContent: 'center',
     marginRight: spacing.md,

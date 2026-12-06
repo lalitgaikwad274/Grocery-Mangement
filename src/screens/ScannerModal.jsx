@@ -8,19 +8,36 @@ import {
   PermissionsAndroid,
   Vibration,
   TextInput,
+  Animated,
+  StatusBar,
 } from 'react-native';
 import { Camera, CameraType } from 'react-native-camera-kit';
-import { X, Zap, ZapOff, Keyboard, Camera as CameraIcon } from 'lucide-react-native';
-import { colors, spacing, radii, typography } from '../theme';
+import {
+  X,
+  Zap,
+  ZapOff,
+  Keyboard,
+  Search,
+  ArrowRight,
+  Camera as CameraIcon,
+} from 'lucide-react-native';
+import { colors, spacing, radii, typography, fonts } from '../theme';
 import { Button } from '../components/common';
 import { useTranslation } from '../i18n';
 import { sanitizeBarcode } from '../utils/barcode';
+
+const ZOOM_LEVELS = [1.0, 2.0, 3.0];
 
 export const ScannerModal = ({
   visible,
   onClose,
   onBarcodeScanned,
   title,
+  onSearchCatalog = null,
+  billItemCount = 0,
+  billTotalAmount = 0,
+  lastAddedName = '',
+  onViewBill = null,
 }) => {
   const { t } = useTranslation();
   const [hasPermission, setHasPermission] = useState(false);
@@ -30,6 +47,9 @@ export const ScannerModal = ({
   const [manualBarcode, setManualBarcode] = useState('');
   const lastScannedTime = useRef(0);
   const lastScannedCode = useRef('');
+  const laserAnim = useRef(new Animated.Value(0)).current;
+
+  const isBillingScanner = Boolean(onSearchCatalog || onViewBill);
 
   const checkCameraPermission = useCallback(async () => {
     if (Platform.OS === 'android') {
@@ -58,10 +78,35 @@ export const ScannerModal = ({
       lastScannedTime.current = 0;
       lastScannedCode.current = '';
       setManualMode(false);
+      setTorchMode('off');
       setZoom(1.0);
       checkCameraPermission();
     }
   }, [visible, checkCameraPermission]);
+
+  useEffect(() => {
+    if (!visible || manualMode || !hasPermission) {
+      return undefined;
+    }
+
+    laserAnim.setValue(0);
+    const loop = Animated.loop(
+      Animated.sequence([
+        Animated.timing(laserAnim, {
+          toValue: 1,
+          duration: 1800,
+          useNativeDriver: true,
+        }),
+        Animated.timing(laserAnim, {
+          toValue: 0,
+          duration: 1800,
+          useNativeDriver: true,
+        }),
+      ])
+    );
+    loop.start();
+    return () => loop.stop();
+  }, [visible, manualMode, hasPermission, laserAnim]);
 
   const handleBarcodeRead = event => {
     const rawCode = event?.nativeEvent ? event.nativeEvent.codeStringValue : event?.codeStringValue;
@@ -100,45 +145,67 @@ export const ScannerModal = ({
 
   if (!visible) return null;
 
+  const laserTranslateY = laserAnim.interpolate({
+    inputRange: [0, 1],
+    outputRange: [28, 200],
+  });
+
   return (
     <View style={styles.overlay}>
-      {/* Top Header Controls */}
+      <StatusBar
+        barStyle="light-content"
+        backgroundColor="#090F0C"
+        translucent={false}
+      />
+      {/* Camera Background */}
+      {!manualMode && hasPermission ? (
+        <Camera
+          style={StyleSheet.absoluteFill}
+          cameraType={CameraType.Back}
+          scanBarcode={true}
+          scanThrottleDelay={400}
+          focusMode="on"
+          zoom={zoom}
+          onReadCode={handleBarcodeRead}
+          torchMode={torchMode}
+        />
+      ) : null}
+
+      {/* Top Overlay Header */}
       <View style={styles.topBar}>
-        <TouchableOpacity style={styles.iconButton} onPress={onClose}>
-          <X size={24} color="#FFFFFF" />
+        <TouchableOpacity
+          style={styles.circleActionBtn}
+          onPress={onClose}
+          activeOpacity={0.8}
+        >
+          <X size={20} color="#FFFFFF" />
         </TouchableOpacity>
 
-        <Text style={styles.headerTitle}>{title || t('scanner.defaultTitle')}</Text>
+        <Text style={styles.headerTitle} numberOfLines={1}>
+          {title || t('scanner.scanProductTitle')}
+        </Text>
 
-        <View style={styles.topRightActions}>
-          {!manualMode && (
-            <TouchableOpacity
-              style={[styles.iconButton, zoom > 1.0 && styles.iconButtonActive]}
-              onPress={() => setZoom(prev => (prev > 1.0 ? 1.0 : 2.0))}
-            >
-              <Text style={[styles.zoomText, zoom > 1.0 && styles.zoomTextActive]}>
-                {zoom > 1.0 ? '2x' : '1x'}
-              </Text>
-            </TouchableOpacity>
-          )}
-
+        {!manualMode && hasPermission ? (
           <TouchableOpacity
-            style={[styles.iconButton, torchMode === 'on' && styles.iconButtonActive, { marginLeft: spacing.sm }]}
+            style={[
+              styles.circleActionBtn,
+              torchMode === 'on' && styles.circleActionBtnActive,
+            ]}
             onPress={() => setTorchMode(prev => (prev === 'on' ? 'off' : 'on'))}
+            activeOpacity={0.8}
           >
-            {torchMode === 'on' ? <Zap size={22} color={colors.primary} /> : <ZapOff size={22} color="#FFFFFF" />}
+            {torchMode === 'on' ? (
+              <Zap size={20} color={colors.primary} />
+            ) : (
+              <ZapOff size={20} color="#FFFFFF" />
+            )}
           </TouchableOpacity>
-
-          <TouchableOpacity
-            style={[styles.iconButton, manualMode && styles.iconButtonActive, { marginLeft: spacing.sm }]}
-            onPress={() => setManualMode(!manualMode)}
-          >
-            {manualMode ? <CameraIcon size={22} color={colors.primary} /> : <Keyboard size={22} color="#FFFFFF" />}
-          </TouchableOpacity>
-        </View>
+        ) : (
+          <View style={styles.topBarSpacer} />
+        )}
       </View>
 
-      {/* Main Scanner View or Manual Input */}
+      {/* Main Content */}
       {manualMode ? (
         <View style={styles.manualContainer}>
           <Text style={styles.manualTitle}>{t('scanner.manualTitle')}</Text>
@@ -164,6 +231,14 @@ export const ScannerModal = ({
             variant="primary"
             size="lg"
             disabled={!manualBarcode.trim()}
+            style={styles.manualSubmitBtn}
+          />
+
+          <Button
+            title={t('scanner.backToScanner')}
+            onPress={() => setManualMode(false)}
+            variant="outline"
+            size="md"
           />
         </View>
       ) : !hasPermission ? (
@@ -184,35 +259,115 @@ export const ScannerModal = ({
           />
         </View>
       ) : (
-        <View style={styles.cameraWrapper}>
-          <Camera
-            style={StyleSheet.absoluteFill}
-            cameraType={CameraType.Back}
-            scanBarcode={true}
-            scanThrottleDelay={400}
-            focusMode="on"
-            zoom={zoom}
-            onReadCode={handleBarcodeRead}
-            torchMode={torchMode}
-          />
+        <View style={styles.scannerBody}>
+          {/* Dimmed Viewfinder Surround + Frame */}
+          <View style={styles.viewfinderArea}>
+            <View style={styles.topDimMask} />
 
-          {/* Viewfinder Overlay Frame */}
-          <View style={styles.viewfinderOverlay}>
-            <View style={styles.unfocusedContainer} />
             <View style={styles.middleRow}>
-              <View style={styles.unfocusedContainer} />
+              <View style={styles.sideDimMask} />
               <View style={styles.scannerBox}>
                 <View style={[styles.corner, styles.cornerTL]} />
                 <View style={[styles.corner, styles.cornerTR]} />
                 <View style={[styles.corner, styles.cornerBL]} />
                 <View style={[styles.corner, styles.cornerBR]} />
-                <View style={styles.scanLaser} />
+                <Animated.View
+                  style={[
+                    styles.scanLaser,
+                    { transform: [{ translateY: laserTranslateY }] },
+                  ]}
+                />
               </View>
-              <View style={styles.unfocusedContainer} />
+              <View style={styles.sideDimMask} />
             </View>
-            <View style={styles.unfocusedContainer}>
-              <Text style={styles.instructionText}>{t('scanner.alignInstruction')}</Text>
+
+            <View style={styles.bottomDimMask}>
+              {/* 1x / 2x / 3x Zoom Selector */}
+              <View style={styles.zoomPill}>
+                {ZOOM_LEVELS.map(level => {
+                  const isActive = zoom === level;
+                  return (
+                    <TouchableOpacity
+                      key={level}
+                      style={[styles.zoomOption, isActive && styles.zoomOptionActive]}
+                      onPress={() => setZoom(level)}
+                      activeOpacity={0.8}
+                    >
+                      <Text
+                        style={[
+                          styles.zoomOptionText,
+                          isActive && styles.zoomOptionTextActive,
+                        ]}
+                      >
+                        {`${level}x`}
+                      </Text>
+                    </TouchableOpacity>
+                  );
+                })}
+              </View>
             </View>
+          </View>
+
+          {/* Bottom Sheet Card */}
+          <View style={styles.bottomSheet}>
+            <Text style={styles.sheetTitle}>{t('scanner.alignTitle')}</Text>
+            <Text style={styles.sheetSubtitle}>
+              {isBillingScanner
+                ? t('scanner.alignSubtitle')
+                : t('scanner.alignLookupSubtitle')}
+            </Text>
+
+            <View style={styles.sheetActionRow}>
+              <TouchableOpacity
+                style={styles.sheetOutlineBtn}
+                onPress={() => setManualMode(true)}
+                activeOpacity={0.8}
+              >
+                <Keyboard size={17} color={colors.text} />
+                <Text style={styles.sheetOutlineBtnText} numberOfLines={1}>
+                  {t('scanner.enterCode')}
+                </Text>
+              </TouchableOpacity>
+
+              {onSearchCatalog ? (
+                <TouchableOpacity
+                  style={[styles.sheetOutlineBtn, styles.sheetOutlineBtnRight]}
+                  onPress={onSearchCatalog}
+                  activeOpacity={0.8}
+                >
+                  <Search size={17} color={colors.text} />
+                  <Text style={styles.sheetOutlineBtnText} numberOfLines={1}>
+                    {t('scanner.searchCatalog')}
+                  </Text>
+                </TouchableOpacity>
+              ) : null}
+            </View>
+
+            {billItemCount > 0 ? (
+              <View style={styles.billSummaryBanner}>
+                <View style={styles.billSummaryInfo}>
+                  <Text style={styles.billSummaryMain} numberOfLines={1}>
+                    {`${billItemCount} ${
+                      billItemCount === 1 ? t('common.item') : t('common.items')
+                    } · ₹${Number(billTotalAmount || 0).toFixed(2)}`}
+                  </Text>
+                  {lastAddedName ? (
+                    <Text style={styles.billSummaryLast} numberOfLines={1}>
+                      {t('scanner.lastAdded', { name: lastAddedName })}
+                    </Text>
+                  ) : null}
+                </View>
+
+                <TouchableOpacity
+                  style={styles.viewBillBtn}
+                  onPress={onViewBill || onClose}
+                  activeOpacity={0.85}
+                >
+                  <Text style={styles.viewBillBtnText}>{t('scanner.viewBill')}</Text>
+                  <ArrowRight size={15} color={colors.textInverse} />
+                </TouchableOpacity>
+              </View>
+            ) : null}
           </View>
         </View>
       )}
@@ -223,7 +378,7 @@ export const ScannerModal = ({
 const styles = StyleSheet.create({
   overlay: {
     ...StyleSheet.absoluteFillObject,
-    backgroundColor: '#0F172A',
+    backgroundColor: '#090F0C',
     zIndex: 9999,
   },
   topBar: {
@@ -231,118 +386,227 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     paddingHorizontal: spacing.lg,
-    paddingTop: Platform.OS === 'ios' ? 50 : 20,
-    paddingBottom: spacing.md,
-    backgroundColor: 'rgba(15, 23, 42, 0.85)',
-    zIndex: 10,
+    paddingTop: spacing.md,
+    paddingBottom: spacing.sm,
+    backgroundColor: 'rgba(9, 15, 12, 0.72)',
+    zIndex: 20,
   },
-  headerTitle: {
-    ...typography.bodyBold,
-    color: '#FFFFFF',
-    fontSize: 16,
-  },
-  topRightActions: {
-    flexDirection: 'row',
-    alignItems: 'center',
-  },
-  iconButton: {
+  circleActionBtn: {
     width: 42,
     height: 42,
     borderRadius: 21,
-    backgroundColor: 'rgba(255, 255, 255, 0.15)',
+    backgroundColor: 'rgba(255, 255, 255, 0.16)',
     alignItems: 'center',
     justifyContent: 'center',
   },
-  iconButtonActive: {
+  circleActionBtnActive: {
     backgroundColor: '#FFFFFF',
   },
-  zoomText: {
-    ...typography.captionBold,
+  topBarSpacer: {
+    width: 42,
+    height: 42,
+  },
+  headerTitle: {
+    fontFamily: fonts.bold,
     color: '#FFFFFF',
-    fontSize: 13,
-  },
-  zoomTextActive: {
-    color: colors.primary,
-  },
-  cameraWrapper: {
+    fontSize: 17,
+    textAlign: 'center',
     flex: 1,
-    position: 'relative',
+    marginHorizontal: spacing.sm,
   },
-  viewfinderOverlay: {
-    ...StyleSheet.absoluteFillObject,
-    flexDirection: 'column',
-  },
-  unfocusedContainer: {
+  scannerBody: {
     flex: 1,
-    backgroundColor: 'rgba(0, 0, 0, 0.55)',
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingHorizontal: spacing.lg,
+    justifyContent: 'space-between',
+  },
+  viewfinderArea: {
+    flex: 1,
+  },
+  topDimMask: {
+    flex: 1,
+    backgroundColor: 'rgba(9, 15, 12, 0.72)',
   },
   middleRow: {
     flexDirection: 'row',
-    height: 240,
+    height: 232,
+  },
+  sideDimMask: {
+    flex: 1,
+    backgroundColor: 'rgba(9, 15, 12, 0.72)',
   },
   scannerBox: {
-    width: 280,
-    height: 240,
+    width: 232,
+    height: 232,
     position: 'relative',
     alignItems: 'center',
-    justifyContent: 'center',
   },
   corner: {
     position: 'absolute',
-    width: 24,
-    height: 24,
-    borderColor: colors.primary,
+    width: 36,
+    height: 36,
+    borderColor: '#34D399',
   },
   cornerTL: {
     top: 0,
     left: 0,
     borderTopWidth: 4,
     borderLeftWidth: 4,
-    borderTopLeftRadius: radii.sm,
+    borderTopLeftRadius: 16,
   },
   cornerTR: {
     top: 0,
     right: 0,
     borderTopWidth: 4,
     borderRightWidth: 4,
-    borderTopRightRadius: radii.sm,
+    borderTopRightRadius: 16,
   },
   cornerBL: {
     bottom: 0,
     left: 0,
     borderBottomWidth: 4,
     borderLeftWidth: 4,
-    borderBottomLeftRadius: radii.sm,
+    borderBottomLeftRadius: 16,
   },
   cornerBR: {
     bottom: 0,
     right: 0,
     borderBottomWidth: 4,
     borderRightWidth: 4,
-    borderBottomRightRadius: radii.sm,
+    borderBottomRightRadius: 16,
   },
   scanLaser: {
-    width: '90%',
-    height: 2,
-    backgroundColor: colors.primary,
-    opacity: 0.8,
+    width: '86%',
+    height: 3,
+    borderRadius: 2,
+    backgroundColor: '#34D399',
+    shadowColor: '#34D399',
+    shadowOffset: { width: 0, height: 0 },
+    shadowOpacity: 0.9,
+    shadowRadius: 8,
+    elevation: 4,
   },
-  instructionText: {
-    ...typography.caption,
-    color: '#FFFFFF',
+  bottomDimMask: {
+    flex: 1.15,
+    backgroundColor: 'rgba(9, 15, 12, 0.72)',
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingBottom: spacing.sm,
+  },
+  zoomPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: 'rgba(255, 255, 255, 0.14)',
+    borderRadius: radii.full,
+    padding: 4,
+  },
+  zoomOption: {
+    paddingHorizontal: 18,
+    paddingVertical: 7,
+    borderRadius: radii.full,
+  },
+  zoomOptionActive: {
+    backgroundColor: 'rgba(255, 255, 255, 0.45)',
+  },
+  zoomOptionText: {
+    fontFamily: fonts.semiBold,
     fontSize: 13,
-    textAlign: 'center',
+    color: 'rgba(255, 255, 255, 0.85)',
+  },
+  zoomOptionTextActive: {
+    color: '#0F172A',
+    fontFamily: fonts.bold,
+  },
+  bottomSheet: {
+    backgroundColor: colors.surface,
+    borderTopLeftRadius: 28,
+    borderTopRightRadius: 28,
+    paddingHorizontal: spacing.xl,
+    paddingTop: spacing.xl,
+    paddingBottom: spacing.lg,
+  },
+  sheetTitle: {
+    fontFamily: fonts.bold,
+    fontSize: 18,
+    color: colors.text,
+    lineHeight: 24,
+  },
+  sheetSubtitle: {
+    ...typography.body,
+    fontSize: 13.5,
+    color: colors.textSecondary,
+    marginTop: 4,
+    marginBottom: spacing.md + 2,
+  },
+  sheetActionRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  sheetOutlineBtn: {
+    flex: 1,
+    height: 46,
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: '#DDE7E2',
+    backgroundColor: colors.surface,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: spacing.md,
+  },
+  sheetOutlineBtnRight: {
+    marginLeft: spacing.sm + 2,
+  },
+  sheetOutlineBtnText: {
+    fontFamily: fonts.semiBold,
+    fontSize: 14,
+    color: colors.text,
+    marginLeft: 7,
+  },
+  billSummaryBanner: {
     marginTop: spacing.md,
+    backgroundColor: colors.primarySubtle,
+    borderRadius: 18,
+    paddingHorizontal: spacing.md + 2,
+    paddingVertical: spacing.sm + 4,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  billSummaryInfo: {
+    flex: 1,
+    marginRight: spacing.sm,
+  },
+  billSummaryMain: {
+    fontFamily: fonts.bold,
+    fontSize: 15,
+    color: colors.text,
+  },
+  billSummaryLast: {
+    ...typography.caption,
+    fontSize: 12.5,
+    color: colors.textSecondary,
+    marginTop: 2,
+  },
+  viewBillBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: colors.primary,
+    borderRadius: 14,
+    height: 40,
+    paddingHorizontal: spacing.md + 2,
+  },
+  viewBillBtnText: {
+    fontFamily: fonts.bold,
+    fontSize: 13.5,
+    color: colors.textInverse,
+    marginRight: 5,
   },
   manualContainer: {
     flex: 1,
     padding: spacing.xl,
     backgroundColor: colors.surface,
-    borderTopLeftRadius: radii.xl,
-    borderTopRightRadius: radii.xl,
+    borderTopLeftRadius: 28,
+    borderTopRightRadius: 28,
     justifyContent: 'center',
   },
   manualTitle: {
@@ -372,9 +636,14 @@ const styles = StyleSheet.create({
     textAlign: 'center',
     backgroundColor: '#FFFFFF',
   },
+  manualSubmitBtn: {
+    marginBottom: spacing.md,
+  },
   permissionContainer: {
     flex: 1,
     backgroundColor: colors.surface,
+    borderTopLeftRadius: 28,
+    borderTopRightRadius: 28,
     padding: spacing.xl,
     alignItems: 'center',
     justifyContent: 'center',

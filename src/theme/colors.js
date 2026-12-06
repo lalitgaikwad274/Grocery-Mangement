@@ -6,11 +6,11 @@ export const colors = {
   primary: '#079B6C',       // Primary green - Main buttons, active states, key branding
   primaryHover: '#075B49',  // Dark green - Pressed/dark accent state
   primaryLight: '#10B981',  // Emerald 500 - Accents
-  primarySubtle: '#E9FAF2', // Mint background - Card highlights, active chips, mint surfaces
+  primarySubtle: '#DFF6EA', // Mint background - Card highlights, active chips, mint surfaces
   primaryBorder: '#A7F3D0', // Emerald 200 - Accent borders
 
   // Backgrounds
-  background: '#F6FAF8',    // Screen background
+  background: '#ECF9F2',    // Light mint screen background
   surface: '#FFFFFF',       // Card & sheet surface
   surfaceRaised: '#FFFFFF', // Elevated cards & modals
   surfaceMuted: '#F3F4F6',  // Disabled/subtle backgrounds

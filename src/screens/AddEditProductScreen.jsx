@@ -13,8 +13,9 @@ import {
   Alert,
   PermissionsAndroid,
 } from 'react-native';
-import RNFS from 'react-native-fs';
 import { launchCamera, launchImageLibrary } from 'react-native-image-picker';
+import { processAndSaveProductImage } from '../utils/productImage';
+import { playBeepSound } from '../utils/sound';
 import {
   ArrowLeft,
   QrCode,
@@ -26,7 +27,7 @@ import {
   Trash2,
 } from 'lucide-react-native';
 import { colors, spacing, radii, typography, shadows } from '../theme';
-import { Card, Input, Button } from '../components/common';
+import { Card, Input, Button, FormDetailsShimmer } from '../components/common';
 import { productService } from '../services/productService';
 import { barcodeLookupService } from '../services/barcodeLookupService';
 import { ScannerModal } from './ScannerModal';
@@ -148,33 +149,6 @@ export const AddEditProductScreen = ({ route, navigation }) => {
     setImageUri('');
   };
 
-  const persistPickedImage = async asset => {
-    const sourceUri = asset?.uri;
-    if (!sourceUri) {
-      return '';
-    }
-    try {
-      const imagesDir = `${RNFS.DocumentDirectoryPath}/product_images`;
-      const dirExists = await RNFS.exists(imagesDir);
-      if (!dirExists) {
-        await RNFS.mkdir(imagesDir);
-      }
-      const extFromName = asset.fileName?.split('.').pop()?.toLowerCase();
-      const extFromMime = asset.type?.split('/').pop()?.toLowerCase();
-      const rawExt = extFromName || extFromMime || 'jpg';
-      const safeExt = /^[a-z0-9]{2,5}$/.test(rawExt) ? rawExt : 'jpg';
-      const destPath = `${imagesDir}/product_${Date.now()}.${safeExt}`;
-      const cleanSource = sourceUri.startsWith('file://')
-        ? sourceUri.replace('file://', '')
-        : sourceUri;
-      await RNFS.copyFile(cleanSource, destPath);
-      return `file://${destPath}`;
-    } catch (copyErr) {
-      console.warn('Could not persist product image copy, using original URI:', copyErr);
-      return sourceUri;
-    }
-  };
-
   const handleImageResponse = async response => {
     if (!response || response.didCancel) {
       return;
@@ -187,7 +161,7 @@ export const AddEditProductScreen = ({ route, navigation }) => {
     if (!asset?.uri) {
       return;
     }
-    const savedUri = await persistPickedImage(asset);
+    const savedUri = await processAndSaveProductImage(asset);
     if (savedUri) {
       setImageUri(savedUri);
     }
@@ -538,10 +512,9 @@ export const AddEditProductScreen = ({ route, navigation }) => {
           behavior={Platform.OS === 'ios' ? 'padding' : undefined}
         >
           {initializing ? (
-            <View style={styles.loadingContainer}>
-              <ActivityIndicator size="large" color={colors.primary} />
-              <Text style={styles.loadingText}>{t('addEditProduct.loadingDetails')}</Text>
-            </View>
+            <ScrollView style={styles.scroll} showsVerticalScrollIndicator={false}>
+              <FormDetailsShimmer />
+            </ScrollView>
           ) : (
             <ScrollView
               ref={scrollRef}
@@ -934,13 +907,12 @@ export const AddEditProductScreen = ({ route, navigation }) => {
             />
           </View>
         </KeyboardAvoidingView>
-      </SafeAreaView>
-
       {/* Barcode Scanner Overlay */}
       <ScannerModal
         visible={scannerVisible}
         onClose={() => setScannerVisible(false)}
         onBarcodeScanned={async code => {
+          playBeepSound();
           setScannerVisible(false);
           if (!isEditing) {
             const existing = await productService.getProductByBarcode(code);
@@ -963,6 +935,7 @@ export const AddEditProductScreen = ({ route, navigation }) => {
         }}
         title={t('addEditProduct.scannerTitle')}
       />
+      </SafeAreaView>
     </View>
   );
 };
@@ -978,21 +951,24 @@ const styles = StyleSheet.create({
   },
   flex: {
     flex: 1,
+    backgroundColor: colors.background,
   },
   header: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: colors.surface,
+    backgroundColor: colors.background,
     paddingHorizontal: spacing.lg,
     paddingVertical: spacing.md,
     borderBottomWidth: 1,
-    borderBottomColor: colors.borderLight,
+    borderBottomColor: '#DDF0E6',
   },
   backButton: {
     width: 38,
     height: 38,
     borderRadius: radii.sm,
-    backgroundColor: colors.surfaceMuted,
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: '#DDF0E6',
     alignItems: 'center',
     justifyContent: 'center',
     marginRight: spacing.md,
@@ -1155,11 +1131,14 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   existingThumb: {
-    width: 56,
-    height: 56,
+    width: 48,
+    height: 48,
+    aspectRatio: 1,
     borderRadius: radii.sm,
     marginRight: spacing.md,
     backgroundColor: colors.surfaceMuted,
+    borderWidth: 1,
+    borderColor: colors.borderLight,
   },
   imageUploadBox: {
     borderWidth: 1.5,
@@ -1208,8 +1187,11 @@ const styles = StyleSheet.create({
   imagePreview: {
     width: 84,
     height: 84,
+    aspectRatio: 1,
     borderRadius: radii.sm,
     backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: colors.borderLight,
   },
   imageActionsCol: {
     flex: 1,

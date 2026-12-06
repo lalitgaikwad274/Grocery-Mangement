@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import {
   View,
   Text,
@@ -10,9 +10,9 @@ import {
   Alert,
   FlatList,
   DeviceEventEmitter,
+  Image,
 } from 'react-native';
 import {
-  QrCode,
   Search,
   Plus,
   Minus,
@@ -20,9 +20,12 @@ import {
   Tag,
   ArrowRight,
   CirclePause,
+  Pause,
   Play,
   Clock,
   ChevronRight,
+  ChevronUp,
+  ChevronDown,
   ReceiptText,
   SlidersHorizontal,
   ShoppingCart,
@@ -31,7 +34,7 @@ import {
   ScanLine,
   Pencil,
 } from 'lucide-react-native';
-import { colors, spacing, radii, typography, shadows, scaleToPixel } from '../theme';
+import { colors, spacing, radii, typography, shadows, fonts, scaleToPixel } from '../theme';
 import { Button, Input, Card, Modal } from '../components/common';
 import { productService } from '../services/productService';
 import { billingService } from '../services/billingService';
@@ -49,6 +52,7 @@ import {
   formatUnitPrice,
 } from '../utils/units';
 import { ScannerModal } from './ScannerModal';
+import { playBeepSound } from '../utils/sound';
 import { useTranslation } from '../i18n';
 
 export const BillingScreen = ({ route, navigation }) => {
@@ -86,6 +90,10 @@ export const BillingScreen = ({ route, navigation }) => {
 
   // Settings
   const [billingSettings, setBillingSettings] = useState({});
+  const [failedImageUris, setFailedImageUris] = useState({});
+  const [summaryExpanded, setSummaryExpanded] = useState(false);
+  const [lastScannedName, setLastScannedName] = useState('');
+  const searchInputRef = useRef(null);
 
   const loadPausedBills = useCallback(async () => {
     try {
@@ -212,10 +220,13 @@ export const BillingScreen = ({ route, navigation }) => {
             quantityText: '1',
             discount: 0,
             taxPercentage: Number(product.taxPercentage) || 0,
+            imageUri: product.imageUri || product._raw?.image_uri || '',
           };
           return [...prevCart, newItem];
         }
       });
+      playBeepSound();
+      setLastScannedName(product.name || '');
       setSearchQuery('');
       setSearchResults([]);
     },
@@ -384,6 +395,7 @@ export const BillingScreen = ({ route, navigation }) => {
             quantityText: String(finalQty),
             discount: 0,
             taxPercentage: Number(matchedProduct.taxPercentage) || 0,
+            imageUri: matchedProduct.imageUri || matchedProduct._raw?.image_uri || '',
           },
         ];
       });
@@ -408,6 +420,8 @@ export const BillingScreen = ({ route, navigation }) => {
       setCart(prevCart => [...prevCart, manualItem]);
     }
 
+    playBeepSound();
+    setLastScannedName(trimmedName);
     setManualName('');
     setManualPrice('');
     setManualQty('1');
@@ -426,6 +440,7 @@ export const BillingScreen = ({ route, navigation }) => {
         addProductToCart(product);
       } else {
         // Unknown barcode: navigate to Add Product screen
+        playBeepSound();
         setScannerVisible(false);
         navigation.navigate('AddEditProduct', {
           initialBarcode: scannedCode,
@@ -747,29 +762,36 @@ export const BillingScreen = ({ route, navigation }) => {
       <View style={styles.container}>
         {/* Top Header & Search Section */}
         <View style={styles.topHeaderContainer}>
-          {/* Brand + Scan Row */}
+          {/* Brand + Pause + Scan Row */}
           <View style={styles.brandHeaderRow}>
             <View style={styles.brandLeft}>
               <View style={styles.brandLogoBadge}>
                 <ReceiptText size={20} color={colors.textInverse} />
               </View>
-              <View style={styles.brandTextWrap}>
-                <Text style={styles.brandTitle}>{t('home.brandName')}</Text>
-                <Text style={styles.brandSubtitle} numberOfLines={1}>
-                  {t('billing.headerSubtitle')}
-                </Text>
-              </View>
+              <Text style={styles.brandTitle} numberOfLines={1}>
+                {t('home.brandName')}
+              </Text>
             </View>
 
             {cart.length > 0 && (
-              <TouchableOpacity
-                style={[styles.scannerButton, shadows.button]}
-                onPress={() => setScannerVisible(true)}
-                activeOpacity={0.85}
-              >
-                <QrCode size={17} color={colors.textInverse} />
-                <Text style={styles.scannerButtonText}>{t('billing.scanProduct')}</Text>
-              </TouchableOpacity>
+              <View style={styles.headerActionGroup}>
+                <TouchableOpacity
+                  style={styles.headerPauseButton}
+                  onPress={handlePauseCurrentBill}
+                  activeOpacity={0.8}
+                >
+                  <Pause size={17} color={colors.text} />
+                </TouchableOpacity>
+
+                <TouchableOpacity
+                  style={[styles.scannerButton, shadows.button]}
+                  onPress={() => setScannerVisible(true)}
+                  activeOpacity={0.85}
+                >
+                  <ScanLine size={17} color={colors.textInverse} />
+                  <Text style={styles.scannerButtonText}>{t('billing.scanShort')}</Text>
+                </TouchableOpacity>
+              </View>
             )}
           </View>
 
@@ -777,6 +799,7 @@ export const BillingScreen = ({ route, navigation }) => {
           <View style={styles.searchBarRow}>
             <View style={styles.searchContainer}>
               <Input
+                inputRef={searchInputRef}
                 placeholder={t('billing.searchPlaceholder')}
                 value={searchQuery}
                 onChangeText={setSearchQuery}
@@ -973,39 +996,57 @@ export const BillingScreen = ({ route, navigation }) => {
                   item.baseUnit ? { unit: item.baseUnit } : null
                 );
                 const pieceMode = isPieceUnit(itemUnit);
+                const itemImageUri = item?.imageUri || '';
+                const showItemImage = Boolean(itemImageUri && !failedImageUris[itemImageUri]);
                 return (
                   <Card key={`${item.id}-${index}`} style={styles.cartItemCard}>
-                    {/* Row 1: Thumb + Name/Rate + Trash */}
+                    {/* Row 1: Thumb + Name/Rate + Line Total */}
                     <View style={styles.cartItemTop}>
-                      <View style={styles.productThumbBox}>
-                        <Package size={24} color={colors.primary} />
-                        <Text style={styles.productThumbUnit} numberOfLines={1}>
-                          {localizedDisplayUnit}
-                        </Text>
-                      </View>
+                      {showItemImage ? (
+                        <Image
+                          style={styles.productImage}
+                          source={{ uri: itemImageUri }}
+                          resizeMode="cover"
+                          onError={() =>
+                            setFailedImageUris(prev => ({ ...prev, [itemImageUri]: true }))
+                          }
+                        />
+                      ) : (
+                        <View style={styles.productThumbBox}>
+                          <Package size={20} color={colors.primary} />
+                          <Text style={styles.productThumbUnit} numberOfLines={1}>
+                            {localizedDisplayUnit}
+                          </Text>
+                        </View>
+                      )}
 
                       <View style={styles.cartItemContent}>
-                        <Text style={styles.itemName} numberOfLines={2}>
+                        <Text style={styles.itemName} numberOfLines={1}>
                           {item.name}
                         </Text>
-                        <Text style={styles.itemMeta}>
+                        <Text style={styles.itemMeta} numberOfLines={1}>
                           {isConvertedDisplay
                             ? `${formatQuantity(displayQty)} ${localizedDisplayUnit} • `
                             : ''}
-                          ₹{formatUnitPrice(displayUnitPrice)} {t('billing.perUnit', { unit: localizedDisplayUnit })}
+                          ₹{formatUnitPrice(displayUnitPrice)}{' '}
+                          {t('billing.perUnit', { unit: localizedDisplayUnit })}
                         </Text>
+                        {item.taxPercentage > 0 && (
+                          <Text style={styles.taxInlineCompact} numberOfLines={1}>
+                            GST {item.taxPercentage}% •{' '}
+                            {t('billing.taxInlineAmount', {
+                              amount: itemTaxAmount.toFixed(2),
+                            })}
+                          </Text>
+                        )}
                       </View>
 
-                      <TouchableOpacity
-                        onPress={() => removeItem(index)}
-                        style={styles.deleteButton}
-                        hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-                      >
-                        <Trash2 size={16} color={colors.danger} />
-                      </TouchableOpacity>
+                      <Text style={styles.itemTotalAmount}>
+                        ₹{Math.max(0, itemTotal).toFixed(2)}
+                      </Text>
                     </View>
 
-                    {/* Row 2: Pill Stepper (white - / solid green +) & Prominent Line Total */}
+                    {/* Row 2: Pill Stepper + Dashed Discount Pill + Trash */}
                     <View style={styles.cartItemMiddle}>
                       <View style={styles.stepperContainer}>
                         <TouchableOpacity
@@ -1013,7 +1054,7 @@ export const BillingScreen = ({ route, navigation }) => {
                           onPress={() => updateQuantity(index, -1)}
                           activeOpacity={0.75}
                         >
-                          <Minus size={15} color={colors.text} />
+                          <Minus size={14} color={colors.text} />
                         </TouchableOpacity>
                         <View style={styles.stepValueWrap}>
                           <TextInput
@@ -1031,53 +1072,37 @@ export const BillingScreen = ({ route, navigation }) => {
                           onPress={() => updateQuantity(index, 1)}
                           activeOpacity={0.8}
                         >
-                          <Plus size={15} color={colors.textInverse} />
+                          <Plus size={14} color={colors.textInverse} />
                         </TouchableOpacity>
                       </View>
 
-                      <Text style={styles.itemTotalAmount}>
-                        ₹{Math.max(0, itemTotal).toFixed(2)}
-                      </Text>
+                      {billingSettings.allowItemDiscount !== false ? (
+                        <View style={styles.itemDiscountWrapper}>
+                          <Tag size={13} color={colors.textSecondary} />
+                          <Text style={styles.discLabel} numberOfLines={1}>
+                            {t('billing.discountInlineLabel')}
+                          </Text>
+                          <TextInput
+                            placeholder="0"
+                            placeholderTextColor={colors.textMuted}
+                            value={item.discount ? String(item.discount) : ''}
+                            onChangeText={val => updateItemDiscount(index, val)}
+                            keyboardType="decimal-pad"
+                            style={styles.itemDiscTextInput}
+                          />
+                        </View>
+                      ) : (
+                        <View style={styles.discountSpacer} />
+                      )}
+
+                      <TouchableOpacity
+                        onPress={() => removeItem(index)}
+                        style={styles.deleteButton}
+                        hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                      >
+                        <Trash2 size={16} color={colors.danger} />
+                      </TouchableOpacity>
                     </View>
-
-                    {/* Row 3: Dashed Discount Input Pill + GST / Tax */}
-                    {(billingSettings.allowItemDiscount !== false || item.taxPercentage > 0) && (
-                      <View style={styles.cartItemBottom}>
-                        {billingSettings.allowItemDiscount !== false ? (
-                          <View style={styles.itemDiscountWrapper}>
-                            <Tag size={13} color={colors.text} />
-                            <Text style={styles.discLabel}>
-                              {t('billing.discountInlineLabel')}
-                            </Text>
-                            <TextInput
-                              placeholder="0"
-                              placeholderTextColor={colors.textMuted}
-                              value={item.discount ? String(item.discount) : ''}
-                              onChangeText={val => updateItemDiscount(index, val)}
-                              keyboardType="decimal-pad"
-                              style={styles.itemDiscTextInput}
-                            />
-                          </View>
-                        ) : (
-                          <View />
-                        )}
-
-                        {item.taxPercentage > 0 && (
-                          <View style={styles.taxMetaRight}>
-                            <View style={styles.gstPillBadge}>
-                              <Text style={styles.gstPillText}>
-                                GST {item.taxPercentage}%
-                              </Text>
-                            </View>
-                            <Text style={styles.taxInlineText}>
-                              {t('billing.taxInlineAmount', {
-                                amount: itemTaxAmount.toFixed(2),
-                              })}
-                            </Text>
-                          </View>
-                        )}
-                      </View>
-                    )}
                   </Card>
                 );
               })}
@@ -1114,50 +1139,56 @@ export const BillingScreen = ({ route, navigation }) => {
           </View>
         )}
 
-        {/* Bottom Bill Summary Card + Action Pills */}
+        {/* Bottom Floating Payable Bar + Expandable Summary */}
         {cart.length > 0 && (
           <View style={styles.bottomSection}>
-            <View style={[styles.summaryCard, shadows.card]}>
-              <View style={styles.summaryTopBlock}>
-                <Text style={styles.summaryCardHeading}>{t('billing.billSummary')}</Text>
+            {summaryExpanded && (
+              <View style={[styles.summaryCard, shadows.card]}>
+                <View style={styles.summaryTopBlock}>
+                  <Text style={styles.summaryCardHeading}>{t('billing.billSummary')}</Text>
 
-                <View style={styles.summaryLine}>
-                  <Text style={styles.summaryLabel}>{t('billing.subtotalLabel')}</Text>
-                  <Text style={styles.summaryValue}>₹{billSummary.subtotal.toFixed(2)}</Text>
+                  <View style={styles.summaryLine}>
+                    <Text style={styles.summaryLabel}>{t('billing.subtotalLabel')}</Text>
+                    <Text style={styles.summaryValue}>₹{billSummary.subtotal.toFixed(2)}</Text>
+                  </View>
+
+                  {billSummary.itemDiscountTotal + billSummary.billDiscount > 0 && (
+                    <View style={styles.summaryLine}>
+                      <Text style={styles.summaryLabel}>{t('billing.totalDiscountsLabel')}</Text>
+                      <Text style={[styles.summaryValue, styles.discountValueText]}>
+                        -₹{(billSummary.itemDiscountTotal + billSummary.billDiscount).toFixed(2)}
+                      </Text>
+                    </View>
+                  )}
+
+                  {billSummary.taxTotal > 0 && (
+                    <View style={styles.summaryLine}>
+                      <Text style={styles.summaryLabel}>{t('billing.gstTaxLabel')}</Text>
+                      <Text style={styles.summaryValue}>₹{billSummary.taxTotal.toFixed(2)}</Text>
+                    </View>
+                  )}
                 </View>
-
-                {billSummary.itemDiscountTotal + billSummary.billDiscount > 0 && (
-                  <View style={styles.summaryLine}>
-                    <Text style={styles.summaryLabel}>{t('billing.totalDiscountsLabel')}</Text>
-                    <Text style={[styles.summaryValue, styles.discountValueText]}>
-                      -₹{(billSummary.itemDiscountTotal + billSummary.billDiscount).toFixed(2)}
-                    </Text>
-                  </View>
-                )}
-
-                {billSummary.taxTotal > 0 && (
-                  <View style={styles.summaryLine}>
-                    <Text style={styles.summaryLabel}>{t('billing.gstTaxLabel')}</Text>
-                    <Text style={styles.summaryValue}>₹{billSummary.taxTotal.toFixed(2)}</Text>
-                  </View>
-                )}
               </View>
+            )}
 
-              <View style={styles.grandTotalBand}>
-                <Text style={styles.grandTotalSub}>{t('billing.totalPayable')}</Text>
-                <Text style={styles.grandTotalText}>₹{billSummary.finalAmount.toFixed(2)}</Text>
-              </View>
-            </View>
-
-            <View style={styles.checkoutActionRow}>
+            <View style={[styles.floatingCheckoutCard, shadows.modal]}>
               <TouchableOpacity
-                style={styles.pauseBillButton}
-                onPress={handlePauseCurrentBill}
-                activeOpacity={0.85}
+                style={styles.totalPayableTrigger}
+                onPress={() => setSummaryExpanded(prev => !prev)}
+                activeOpacity={0.75}
               >
-                <CirclePause size={17} color={colors.text} />
-                <Text style={styles.pauseBillButtonText} numberOfLines={1}>
-                  {t('billing.pauseBill')}
+                <View style={styles.totalPayableLabelRow}>
+                  <Text style={styles.totalPayableCaption}>
+                    {t('billing.totalPayableLabel')}
+                  </Text>
+                  {summaryExpanded ? (
+                    <ChevronDown size={14} color={colors.textSecondary} />
+                  ) : (
+                    <ChevronUp size={14} color={colors.textSecondary} />
+                  )}
+                </View>
+                <Text style={styles.totalPayableAmount}>
+                  ₹{billSummary.finalAmount.toFixed(2)}
                 </Text>
               </TouchableOpacity>
 
@@ -1169,7 +1200,7 @@ export const BillingScreen = ({ route, navigation }) => {
                 <Text style={styles.completeBillButtonText} numberOfLines={1}>
                   {t('billing.proceedToPayment')}
                 </Text>
-                <ArrowRight size={18} color={colors.textInverse} />
+                <ArrowRight size={17} color={colors.textInverse} />
               </TouchableOpacity>
             </View>
           </View>
@@ -1379,10 +1410,15 @@ export const BillingScreen = ({ route, navigation }) => {
         <ScannerModal
           visible={scannerVisible}
           onClose={() => setScannerVisible(false)}
-          onBarcodeScanned={code => {
+          onBarcodeScanned={handleBarcodeScanned}
+          onSearchCatalog={() => {
             setScannerVisible(false);
-            handleBarcodeScanned(code);
+            setTimeout(() => searchInputRef.current?.focus(), 150);
           }}
+          billItemCount={cart.length}
+          billTotalAmount={billSummary.finalAmount}
+          lastAddedName={lastScannedName || cart[cart.length - 1]?.name || ''}
+          onViewBill={() => setScannerVisible(false)}
         />
       </View>
     </SafeAreaView>
@@ -1423,22 +1459,29 @@ const styles = StyleSheet.create({
     backgroundColor: colors.primary,
     alignItems: 'center',
     justifyContent: 'center',
-    marginRight: spacing.sm,
-  },
-  brandTextWrap: {
-    flex: 1,
+    marginRight: spacing.md,
   },
   brandTitle: {
-    ...typography.h2,
+    fontFamily: fonts.extraBold,
     color: colors.text,
-    fontSize: 19,
+    fontSize: 18,
     lineHeight: 22,
+    letterSpacing: 0.3,
   },
-  brandSubtitle: {
-    ...typography.caption,
-    color: colors.textSecondary,
-    fontSize: 11,
-    marginTop: 1,
+  headerActionGroup: {
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  headerPauseButton: {
+    width: 44,
+    height: 44,
+    borderRadius: 14,
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: '#E2EAE6',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginRight: spacing.sm,
   },
   searchBarRow: {
     flexDirection: 'row',
@@ -1453,15 +1496,15 @@ const styles = StyleSheet.create({
     marginBottom: 0,
   },
   searchInput: {
-    minHeight: 44,
+    minHeight: 46,
     backgroundColor: colors.surface,
     borderRadius: radii.full,
     borderColor: '#E2EAE6',
   },
   filterToggleBtn: {
-    width: 44,
-    height: 44,
-    borderRadius: radii.md,
+    width: 46,
+    height: 46,
+    borderRadius: 14,
     backgroundColor: colors.surface,
     borderWidth: 1,
     borderColor: '#E2EAE6',
@@ -1530,25 +1573,26 @@ const styles = StyleSheet.create({
   },
   scannerButton: {
     flexDirection: 'row',
-    height: 40,
-    paddingHorizontal: spacing.md + 2,
-    borderRadius: radii.full,
+    height: 44,
+    paddingHorizontal: spacing.lg,
+    borderRadius: 14,
     backgroundColor: colors.primary,
     alignItems: 'center',
     justifyContent: 'center',
   },
   scannerButtonText: {
-    ...typography.captionBold,
+    ...typography.bodyBold,
     color: colors.textInverse,
-    fontSize: 13,
-    marginLeft: 6,
+    fontSize: 14,
+    marginLeft: 7,
   },
   cartList: {
     flex: 1,
-    padding: spacing.lg,
+    paddingHorizontal: spacing.lg,
+    paddingTop: spacing.xs,
   },
   cartListContent: {
-    paddingBottom: spacing.xxxl,
+    paddingBottom: spacing.lg,
   },
   emptyCartScrollContent: {
     flexGrow: 1,
@@ -1842,10 +1886,20 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
   },
+  productImage: {
+    width: scaleToPixel(48),
+    height: scaleToPixel(48),
+    aspectRatio: 1,
+    borderRadius: 14,
+    marginRight: spacing.md,
+    backgroundColor: colors.surfaceMuted,
+    borderWidth: 1,
+    borderColor: colors.borderLight,
+  },
   productThumbBox: {
-    width: 54,
-    height: 54,
-    borderRadius: radii.lg,
+    width: scaleToPixel(48),
+    height: scaleToPixel(48),
+    borderRadius: 14,
     backgroundColor: colors.primarySubtle,
     alignItems: 'center',
     justifyContent: 'center',
@@ -1855,8 +1909,8 @@ const styles = StyleSheet.create({
   productThumbUnit: {
     ...typography.captionBold,
     color: colors.primaryHover,
-    fontSize: 9,
-    marginTop: 2,
+    fontSize: 9.5,
+    marginTop: 1,
     textTransform: 'uppercase',
   },
   cartItemContent: {
@@ -1864,20 +1918,28 @@ const styles = StyleSheet.create({
     marginRight: spacing.sm,
   },
   itemName: {
-    ...typography.bodyBold,
+    fontFamily: fonts.bold,
     color: colors.text,
-    fontSize: 16,
+    fontSize: 15.5,
+    lineHeight: 20,
   },
   itemMeta: {
     ...typography.caption,
     color: colors.textSecondary,
+    fontSize: 12.5,
+    marginTop: 2,
+  },
+  taxInlineCompact: {
+    ...typography.captionBold,
+    color: colors.primaryHover,
+    fontSize: 11,
     marginTop: 2,
   },
   deleteButton: {
-    width: 36,
-    height: 36,
-    borderRadius: radii.md,
-    backgroundColor: colors.dangerLight,
+    width: 38,
+    height: 38,
+    borderRadius: 12,
+    backgroundColor: '#FEE2E2',
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -1918,21 +1980,21 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     backgroundColor: '#F3F7F5',
     borderRadius: radii.full,
-    padding: 4,
+    padding: 3,
   },
   stepMinusBtn: {
-    width: 34,
-    height: 34,
-    borderRadius: 17,
+    width: 32,
+    height: 32,
+    borderRadius: 16,
     backgroundColor: colors.surface,
     alignItems: 'center',
     justifyContent: 'center',
     ...shadows.card,
   },
   stepPlusBtn: {
-    width: 34,
-    height: 34,
-    borderRadius: 17,
+    width: 32,
+    height: 32,
+    borderRadius: 16,
     backgroundColor: colors.primary,
     alignItems: 'center',
     justifyContent: 'center',
@@ -1940,84 +2002,63 @@ const styles = StyleSheet.create({
   stepValueWrap: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingHorizontal: spacing.sm,
+    paddingHorizontal: spacing.xs,
   },
   stepQtyInput: {
     ...typography.bodyBold,
     color: colors.text,
-    fontSize: 15,
-    minWidth: 22,
-    maxWidth: 62,
+    fontSize: 14,
+    minWidth: 18,
+    maxWidth: 48,
     paddingVertical: 1,
-    paddingHorizontal: 2,
+    paddingHorizontal: 1,
     textAlign: 'center',
   },
   stepUnit: {
     ...typography.bodyBold,
     color: colors.text,
-    fontSize: 14,
+    fontSize: 13.5,
     marginLeft: 2,
   },
   itemTotalAmount: {
-    ...typography.h2,
+    fontFamily: fonts.bold,
     color: colors.primary,
-    fontSize: 20,
-  },
-  cartItemBottom: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    marginTop: spacing.md,
-    paddingTop: spacing.md,
-    borderTopWidth: 1,
-    borderTopColor: '#EDF2EF',
+    fontSize: 18,
+    lineHeight: 22,
   },
   itemDiscountWrapper: {
+    flex: 1,
+    flexShrink: 1,
     flexDirection: 'row',
     alignItems: 'center',
+    justifyContent: 'center',
     borderStyle: 'dashed',
     borderWidth: 1,
     borderColor: '#CBD5E1',
-    borderRadius: radii.md,
-    paddingHorizontal: spacing.sm + 2,
-    paddingVertical: 5,
-    backgroundColor: colors.background,
+    borderRadius: 12,
+    height: 38,
+    paddingHorizontal: spacing.xs + 2,
+    marginHorizontal: spacing.xs + 2,
+    backgroundColor: '#FAFDFB',
+  },
+  discountSpacer: {
+    flex: 1,
   },
   discLabel: {
     ...typography.captionBold,
-    color: colors.text,
-    fontSize: 12.5,
-    marginLeft: 6,
+    color: colors.textSecondary,
+    fontSize: 12,
+    marginLeft: 4,
   },
   itemDiscTextInput: {
     ...typography.captionBold,
     color: colors.text,
-    fontSize: 13,
-    minWidth: 26,
+    fontSize: 12.5,
+    minWidth: 16,
+    maxWidth: 40,
     paddingVertical: 0,
     paddingHorizontal: 2,
     textAlign: 'left',
-  },
-  taxMetaRight: {
-    flexDirection: 'row',
-    alignItems: 'center',
-  },
-  gstPillBadge: {
-    backgroundColor: colors.primarySubtle,
-    borderRadius: radii.full,
-    paddingHorizontal: spacing.sm + 2,
-    paddingVertical: 4,
-    marginRight: spacing.sm,
-  },
-  gstPillText: {
-    ...typography.captionBold,
-    color: colors.primaryHover,
-    fontSize: 11.5,
-  },
-  taxInlineText: {
-    ...typography.caption,
-    color: colors.textSecondary,
-    fontSize: 12.5,
   },
   addMoreBannerBtn: {
     flexDirection: 'row',
@@ -2044,13 +2085,45 @@ const styles = StyleSheet.create({
     paddingTop: spacing.xs,
     paddingBottom: spacing.md,
   },
+  floatingCheckoutCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    backgroundColor: colors.surface,
+    borderRadius: radii.xxl,
+    borderWidth: 1,
+    borderColor: '#E5EFEA',
+    paddingHorizontal: spacing.lg,
+    paddingVertical: spacing.md,
+  },
+  totalPayableTrigger: {
+    flexShrink: 1,
+    marginRight: spacing.md,
+  },
+  totalPayableLabelRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  totalPayableCaption: {
+    ...typography.caption,
+    color: colors.textSecondary,
+    fontSize: 12.5,
+    marginRight: 4,
+  },
+  totalPayableAmount: {
+    fontFamily: fonts.extraBold,
+    color: colors.primary,
+    fontSize: 22,
+    lineHeight: 28,
+    marginTop: 1,
+  },
   summaryCard: {
     backgroundColor: colors.surface,
     borderRadius: radii.xl,
     borderWidth: 1,
     borderColor: '#E5EFEA',
     overflow: 'hidden',
-    marginBottom: spacing.md,
+    marginBottom: spacing.sm,
   },
   summaryTopBlock: {
     paddingHorizontal: spacing.lg,
@@ -2082,60 +2155,19 @@ const styles = StyleSheet.create({
   discountValueText: {
     color: colors.danger,
   },
-  grandTotalBand: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    backgroundColor: colors.primarySubtle,
-    paddingHorizontal: spacing.lg,
-    paddingVertical: spacing.md,
-  },
-  grandTotalSub: {
-    ...typography.bodyBold,
-    color: colors.text,
-    fontSize: 15.5,
-  },
-  grandTotalText: {
-    ...typography.priceLarge,
-    color: colors.primary,
-    fontSize: 24,
-  },
-  checkoutActionRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-  },
-  pauseBillButton: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: colors.surface,
-    borderWidth: 1,
-    borderColor: '#D8E3DD',
-    borderRadius: radii.full,
-    height: 48,
-    paddingHorizontal: spacing.lg,
-    marginRight: spacing.sm + 2,
-  },
-  pauseBillButtonText: {
-    ...typography.bodyBold,
-    color: colors.text,
-    fontSize: 14,
-    marginLeft: 6,
-  },
   completeBillButton: {
-    flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     backgroundColor: colors.primary,
-    borderRadius: radii.full,
+    borderRadius: 16,
     height: 48,
-    paddingHorizontal: spacing.lg,
+    paddingHorizontal: spacing.lg + 2,
   },
   completeBillButtonText: {
     ...typography.bodyBold,
     color: colors.textInverse,
-    fontSize: 14.5,
+    fontSize: 15,
     marginRight: 6,
   },
   pausedBanner: {

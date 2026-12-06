@@ -21,7 +21,7 @@ import {
   CirclePause,
 } from 'lucide-react-native';
 import { colors, spacing, typography, radii, shadows } from '../theme';
-import { Card, Button, EmptyState } from '../components/common';
+import { Card, Button, EmptyState, HomeDashboardShimmer } from '../components/common';
 import { billingService } from '../services/billingService';
 import { productService } from '../services/productService';
 import { settingsService } from '../services/settingsService';
@@ -249,8 +249,12 @@ export const HomeScreen = ({ navigation }) => {
           </View>
         </View>
 
-        {/* Today's Sale Hero Card */}
-        <View style={[styles.heroCard, shadows.card]}>
+        {loading ? (
+          <HomeDashboardShimmer />
+        ) : (
+          <>
+            {/* Today's Sale Hero Card */}
+            <View style={[styles.heroCard, shadows.card]}>
           <View style={styles.heroTopRow}>
             <View style={styles.todayPill}>
               <View style={styles.todayDot} />
@@ -447,6 +451,8 @@ export const HomeScreen = ({ navigation }) => {
             );
           })
         )}
+          </>
+        )}
       </ScrollView>
     </SafeAreaView>
   );
@@ -455,7 +461,7 @@ export const HomeScreen = ({ navigation }) => {
 const styles = StyleSheet.create({
   safeArea: {
     flex: 1,
-    backgroundColor: '#F6F9F8',
+    backgroundColor: colors.background,
   },
   container: {
     flex: 1,

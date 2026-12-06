@@ -18,7 +18,7 @@ import {
   TrendingUp,
 } from 'lucide-react-native';
 import { colors, spacing, radii, typography, shadows } from '../theme';
-import { Card, Input, Button, Badge, EmptyState } from '../components/common';
+import { Card, Input, Button, Badge, EmptyState, HistoryListShimmer } from '../components/common';
 import { billingService } from '../services/billingService';
 import { useTranslation } from '../i18n';
 
@@ -185,29 +185,33 @@ export const HistoryScreen = ({ route, navigation }) => {
         </View>
 
         {/* Bills List */}
-        <FlatList
-          data={bills}
-          keyExtractor={item => item.id}
-          renderItem={renderBillItem}
-          contentContainerStyle={styles.listContent}
-          showsVerticalScrollIndicator={false}
-          refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} colors={[colors.primary]} />}
-          ListEmptyComponent={
-            !loading && (
-              <EmptyState
-                icon={<Receipt size={36} color={colors.primary} />}
-                title={t('history.noInvoicesTitle')}
-                description={
-                  searchQuery
-                    ? t('history.noMatchDesc', { query: searchQuery })
-                    : t('history.emptyDesc')
-                }
-                actionTitle={t('history.createBill')}
-                onAction={() => navigation.navigate('Billing', { startNewBill: Date.now() })}
-              />
-            )
-          }
-        />
+        {loading && bills.length === 0 ? (
+          <HistoryListShimmer />
+        ) : (
+          <FlatList
+            data={bills}
+            keyExtractor={item => item.id}
+            renderItem={renderBillItem}
+            contentContainerStyle={styles.listContent}
+            showsVerticalScrollIndicator={false}
+            refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} colors={[colors.primary]} />}
+            ListEmptyComponent={
+              !loading && (
+                <EmptyState
+                  icon={<Receipt size={36} color={colors.primary} />}
+                  title={t('history.noInvoicesTitle')}
+                  description={
+                    searchQuery
+                      ? t('history.noMatchDesc', { query: searchQuery })
+                      : t('history.emptyDesc')
+                  }
+                  actionTitle={t('history.createBill')}
+                  onAction={() => navigation.navigate('Billing', { startNewBill: Date.now() })}
+                />
+              )
+            }
+          />
+        )}
       </View>
     </SafeAreaView>
   );
@@ -220,14 +224,15 @@ const styles = StyleSheet.create({
   },
   container: {
     flex: 1,
+    backgroundColor: colors.background,
   },
   topContainer: {
-    backgroundColor: colors.surface,
+    backgroundColor: colors.background,
     paddingHorizontal: spacing.lg,
     paddingTop: spacing.md,
     paddingBottom: spacing.sm,
     borderBottomWidth: 1,
-    borderBottomColor: colors.borderLight,
+    borderBottomColor: '#DDF0E6',
   },
   screenTitle: {
     ...typography.h2,
@@ -238,13 +243,13 @@ const styles = StyleSheet.create({
     marginBottom: spacing.sm,
   },
   filterChip: {
-    backgroundColor: colors.surfaceMuted,
+    backgroundColor: colors.surface,
     borderRadius: radii.full,
     paddingHorizontal: spacing.md,
     paddingVertical: 6,
     marginRight: spacing.sm,
     borderWidth: 1,
-    borderColor: colors.border,
+    borderColor: '#DDF0E6',
   },
   filterChipActive: {
     backgroundColor: colors.primary,

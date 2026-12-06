@@ -7,7 +7,6 @@ import {
   TouchableOpacity,
   SafeAreaView,
   Alert,
-  ActivityIndicator,
 } from 'react-native';
 import {
   ArrowLeft,
@@ -18,7 +17,7 @@ import {
   Receipt,
 } from 'lucide-react-native';
 import { colors, spacing, radii, typography, shadows } from '../theme';
-import { Card, Button, Badge, EmptyState } from '../components/common';
+import { Card, Button, Badge, EmptyState, BillDetailsShimmer } from '../components/common';
 import { billingService } from '../services/billingService';
 import { pdfService } from '../services/pdfService';
 import { settingsService } from '../services/settingsService';
@@ -184,10 +183,9 @@ export const BillDetailsScreen = ({ route, navigation }) => {
       </View>
 
       {loading ? (
-        <View style={styles.centerContainer}>
-          <ActivityIndicator size="large" color={colors.primary} />
-          <Text style={styles.loadingText}>{t('billDetails.loading')}</Text>
-        </View>
+        <ScrollView style={styles.scroll} showsVerticalScrollIndicator={false}>
+          <BillDetailsShimmer />
+        </ScrollView>
       ) : !bill ? (
         <View style={styles.centerContainer}>
           <EmptyState
@@ -358,17 +356,19 @@ const styles = StyleSheet.create({
   header: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: colors.surface,
+    backgroundColor: colors.background,
     paddingHorizontal: spacing.lg,
     paddingVertical: spacing.md,
     borderBottomWidth: 1,
-    borderBottomColor: colors.borderLight,
+    borderBottomColor: '#DDF0E6',
   },
   backButton: {
     width: 38,
     height: 38,
     borderRadius: radii.sm,
-    backgroundColor: colors.surfaceMuted,
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: '#DDF0E6',
     alignItems: 'center',
     justifyContent: 'center',
     marginRight: spacing.md,
@@ -387,6 +387,7 @@ const styles = StyleSheet.create({
   },
   centerContainer: {
     flex: 1,
+    backgroundColor: colors.background,
     alignItems: 'center',
     justifyContent: 'center',
     padding: spacing.xl,
@@ -398,6 +399,7 @@ const styles = StyleSheet.create({
   },
   scroll: {
     flex: 1,
+    backgroundColor: colors.background,
   },
   scrollContent: {
     padding: spacing.lg,

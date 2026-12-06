@@ -21,8 +21,8 @@ import {
   Filter,
   Sparkles,
 } from 'lucide-react-native';
-import { colors, spacing, radii, typography, shadows } from '../theme';
-import { Card, Input, Button, Badge, EmptyState } from '../components/common';
+import { colors, spacing, radii, typography, shadows, scaleToPixel } from '../theme';
+import { Card, Input, Button, Badge, EmptyState, ProductListShimmer } from '../components/common';
 import { productService } from '../services/productService';
 import { useTranslation } from '../i18n';
 
@@ -35,6 +35,7 @@ export const ProductsScreen = ({ route, navigation }) => {
   const [sortBy, setSortBy] = useState('name');
   const [showLowStockOnly, setShowLowStockOnly] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [failedImageUris, setFailedImageUris] = useState({});
 
   useEffect(() => {
     if (route.params?.filter === 'low_stock') {
@@ -65,6 +66,7 @@ export const ProductsScreen = ({ route, navigation }) => {
 
       setProducts(filtered);
       setCategories(allCategories);
+      setFailedImageUris({});
     } catch (error) {
       console.error('Failed to load products catalog:', error);
     } finally {
@@ -116,15 +118,20 @@ export const ProductsScreen = ({ route, navigation }) => {
     const isLowStock = (item.stockQuantity || 0) <= 5;
     const hasDiscount = item.mrp && item.mrp > item.sellingPrice;
     const displayUnit = translateUnit(item.unit || 'pcs');
+    const productImageUri = item.imageUri || item._raw?.image_uri || '';
+    const showProductImage = Boolean(productImageUri && !failedImageUris[productImageUri]);
 
     return (
       <Card style={styles.productCard}>
         <View style={styles.cardHeaderRow}>
-          {item.imageUri ? (
+          {showProductImage ? (
             <Image
-              source={{ uri: item.imageUri }}
+              source={{ uri: productImageUri }}
               style={styles.productThumb}
               resizeMode="cover"
+              onError={() =>
+                setFailedImageUris(prev => ({ ...prev, [productImageUri]: true }))
+              }
             />
           ) : null}
           <View style={{ flex: 1, marginRight: spacing.sm }}>
@@ -264,36 +271,40 @@ export const ProductsScreen = ({ route, navigation }) => {
         </View>
 
         {/* Product List */}
-        <FlatList
-          data={products}
-          keyExtractor={item => item.id}
-          renderItem={renderProductItem}
-          contentContainerStyle={styles.listContent}
-          showsVerticalScrollIndicator={false}
-          ListEmptyComponent={
-            !loading && (
-              <EmptyState
-                icon={<Package size={36} color={colors.primary} />}
-                title={searchQuery ? t('products.noProductsFound') : t('products.catalogEmpty')}
-                description={
-                  searchQuery
-                    ? t('products.noMatchDesc', { query: searchQuery })
-                    : t('products.emptyDesc')
-                }
-                actionTitle={
-                  searchQuery
-                    ? t('products.createThisProduct')
-                    : t('products.loadSampleProducts')
-                }
-                onAction={
-                  searchQuery
-                    ? () => navigation.navigate('AddEditProduct', { initialBarcode: searchQuery })
-                    : handleLoadDemo
-                }
-              />
-            )
-          }
-        />
+        {loading && products.length === 0 ? (
+          <ProductListShimmer />
+        ) : (
+          <FlatList
+            data={products}
+            keyExtractor={item => item.id}
+            renderItem={renderProductItem}
+            contentContainerStyle={styles.listContent}
+            showsVerticalScrollIndicator={false}
+            ListEmptyComponent={
+              !loading && (
+                <EmptyState
+                  icon={<Package size={36} color={colors.primary} />}
+                  title={searchQuery ? t('products.noProductsFound') : t('products.catalogEmpty')}
+                  description={
+                    searchQuery
+                      ? t('products.noMatchDesc', { query: searchQuery })
+                      : t('products.emptyDesc')
+                  }
+                  actionTitle={
+                    searchQuery
+                      ? t('products.createThisProduct')
+                      : t('products.loadSampleProducts')
+                  }
+                  onAction={
+                    searchQuery
+                      ? () => navigation.navigate('AddEditProduct', { initialBarcode: searchQuery })
+                      : handleLoadDemo
+                  }
+                />
+              )
+            }
+          />
+        )}
       </View>
     </SafeAreaView>
   );
@@ -306,14 +317,15 @@ const styles = StyleSheet.create({
   },
   container: {
     flex: 1,
+    backgroundColor: colors.background,
   },
   topContainer: {
-    backgroundColor: colors.surface,
+    backgroundColor: colors.background,
     paddingHorizontal: spacing.lg,
     paddingTop: spacing.md,
     paddingBottom: spacing.sm,
     borderBottomWidth: 1,
-    borderBottomColor: colors.borderLight,
+    borderBottomColor: '#DDF0E6',
   },
   headerTitleRow: {
     flexDirection: 'row',
@@ -334,13 +346,13 @@ const styles = StyleSheet.create({
     marginBottom: spacing.sm,
   },
   categoryChip: {
-    backgroundColor: colors.surfaceMuted,
+    backgroundColor: colors.surface,
     borderRadius: radii.full,
     paddingHorizontal: spacing.md,
     paddingVertical: 6,
     marginRight: spacing.sm,
     borderWidth: 1,
-    borderColor: colors.border,
+    borderColor: '#DDF0E6',
   },
   categoryChipActive: {
     backgroundColor: colors.primary,
@@ -362,12 +374,12 @@ const styles = StyleSheet.create({
   filterToggle: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: colors.surfaceMuted,
+    backgroundColor: colors.surface,
     paddingHorizontal: spacing.sm,
     paddingVertical: 5,
     borderRadius: radii.sm,
     borderWidth: 1,
-    borderColor: colors.border,
+    borderColor: '#DDF0E6',
   },
   filterToggleActive: {
     backgroundColor: '#FEF3C7',
@@ -413,11 +425,14 @@ const styles = StyleSheet.create({
     marginBottom: spacing.sm,
   },
   productThumb: {
-    width: 48,
-    height: 48,
+    width: scaleToPixel(48),
+    height: scaleToPixel(48),
+    aspectRatio: 1,
     borderRadius: radii.sm,
     marginRight: spacing.sm,
     backgroundColor: colors.surfaceMuted,
+    borderWidth: 1,
+    borderColor: colors.borderLight,
   },
   productName: {
     ...typography.bodyBold,

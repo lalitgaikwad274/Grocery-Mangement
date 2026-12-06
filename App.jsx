@@ -14,10 +14,10 @@ export default function App() {
       <LanguageProvider>
         <StatusBar
           barStyle="dark-content"
-          backgroundColor={showSplash ? '#FFFFFF' : colors.surface}
+          backgroundColor={showSplash ? '#FFFFFF' : colors.background}
           translucent={false}
         />
-        <RootNavigator />
+        <RootNavigator isSplashVisible={showSplash} />
         {showSplash ? <SplashScreen onFinish={() => setShowSplash(false)} /> : null}
       </LanguageProvider>
     </SafeAreaProvider>
