@@ -30,14 +30,15 @@ const RANGE_OPTIONS = [
   { id: '7d', label: '7 Days' },
   { id: '30d', label: '30 Days' },
   { id: 'month', label: 'Month' },
-  { id: 'all', label: 'All' },
+  { id: 'years', label: 'Years' },
 ];
 
 const COMPARISON_LABELS = {
   yesterday: 'vs yesterday',
   prev7d: 'vs prev 7d',
   prev30d: 'vs prev 30d',
-  lastMonth: 'vs last month',
+  prev6m: 'vs prev 6m',
+  prev6y: 'vs prev 6y',
 };
 
 const EMPTY_ANALYTICS = {

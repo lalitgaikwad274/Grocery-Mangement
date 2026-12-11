@@ -693,10 +693,15 @@ class BillingService {
         prevEndMs = startMs - 1;
         comparisonPeriodKey = 'prev30d';
       } else if (range === 'month') {
-        startMs = new Date(now.getFullYear(), now.getMonth(), 1, 0, 0, 0, 0).getTime();
-        prevStartMs = new Date(now.getFullYear(), now.getMonth() - 1, 1, 0, 0, 0, 0).getTime();
+        startMs = new Date(now.getFullYear(), now.getMonth() - 5, 1, 0, 0, 0, 0).getTime();
+        prevStartMs = new Date(now.getFullYear(), now.getMonth() - 11, 1, 0, 0, 0, 0).getTime();
         prevEndMs = startMs - 1;
-        comparisonPeriodKey = 'lastMonth';
+        comparisonPeriodKey = 'prev6m';
+      } else if (range === 'years') {
+        startMs = new Date(now.getFullYear() - 5, 0, 1, 0, 0, 0, 0).getTime();
+        prevStartMs = new Date(now.getFullYear() - 11, 0, 1, 0, 0, 0, 0).getTime();
+        prevEndMs = startMs - 1;
+        comparisonPeriodKey = 'prev6y';
       }
 
       const currentConditions = [Q.where('payment_status', Q.notEq('cancelled'))];
@@ -794,32 +799,26 @@ class BillingService {
           }
         });
       } else if (range === 'month') {
-        const daysInMonth = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate();
-        const weekDefs = [
-          { label: 'W1', min: 1, max: 7 },
-          { label: 'W2', min: 8, max: 14 },
-          { label: 'W3', min: 15, max: 21 },
-          { label: 'W4', min: 22, max: 28 },
-        ];
-        if (daysInMonth > 28) {
-          weekDefs.push({ label: 'W5', min: 29, max: daysInMonth });
-        }
-        buckets = weekDefs.map(w => ({ ...w, paise: 0 }));
-        bills.forEach(bill => {
-          const ts = bill.createdAt instanceof Date ? bill.createdAt.getTime() : Number(bill.createdAt);
-          const day = new Date(ts).getDate();
-          const bucket = buckets.find(b => day >= b.min && day <= b.max);
-          if (bucket) {
-            bucket.paise += toPaise(bill.finalAmount);
-          }
-        });
-      } else {
         const monthNames = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
         buckets = Array.from({ length: 6 }, (_, i) => {
           const d = new Date(now.getFullYear(), now.getMonth() - (5 - i), 1);
           const mStart = new Date(d.getFullYear(), d.getMonth(), 1, 0, 0, 0, 0).getTime();
           const mEnd = new Date(d.getFullYear(), d.getMonth() + 1, 0, 23, 59, 59, 999).getTime();
           return { label: monthNames[d.getMonth()], start: mStart, end: mEnd, paise: 0 };
+        });
+        bills.forEach(bill => {
+          const ts = bill.createdAt instanceof Date ? bill.createdAt.getTime() : Number(bill.createdAt);
+          const bucket = buckets.find(b => ts >= b.start && ts <= b.end);
+          if (bucket) {
+            bucket.paise += toPaise(bill.finalAmount);
+          }
+        });
+      } else {
+        buckets = Array.from({ length: 6 }, (_, i) => {
+          const year = now.getFullYear() - (5 - i);
+          const yStart = new Date(year, 0, 1, 0, 0, 0, 0).getTime();
+          const yEnd = new Date(year, 11, 31, 23, 59, 59, 999).getTime();
+          return { label: String(year), start: yStart, end: yEnd, paise: 0 };
         });
         bills.forEach(bill => {
           const ts = bill.createdAt instanceof Date ? bill.createdAt.getTime() : Number(bill.createdAt);
