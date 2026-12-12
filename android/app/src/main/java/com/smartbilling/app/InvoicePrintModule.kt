@@ -23,7 +23,7 @@ class InvoicePrintModule(reactContext: ReactApplicationContext) : ReactContextBa
     fun printHtml(html: String, jobName: String, promise: Promise) {
         UiThreadUtil.runOnUiThread {
             try {
-                val activity = currentActivity
+                val activity = reactApplicationContext.currentActivity
                 if (activity == null) {
                     promise.reject("NO_ACTIVITY", "Current activity is null")
                     return@runOnUiThread
@@ -92,7 +92,7 @@ class InvoicePrintModule(reactContext: ReactApplicationContext) : ReactContextBa
         UiThreadUtil.runOnUiThread {
             var activeWebView: WebView? = null
             try {
-                val webContext = currentActivity ?: reactApplicationContext
+                val webContext = reactApplicationContext.currentActivity ?: reactApplicationContext
                 val webView = WebView(webContext)
                 activeWebView = webView
                 webView.settings.javaScriptEnabled = false
