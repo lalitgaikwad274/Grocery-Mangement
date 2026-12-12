@@ -6,13 +6,13 @@ import {
   StyleSheet,
   ScrollView,
   TouchableOpacity,
-  SafeAreaView,
   Alert,
   FlatList,
   DeviceEventEmitter,
   Image,
   Pressable,
 } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import {
   Search,
   Plus,
@@ -933,7 +933,7 @@ export const BillingScreen = ({ route, navigation }) => {
   const visibleRecentBills = recentBills.filter(b => b && b._raw?._status !== 'deleted');
 
   return (
-    <SafeAreaView style={styles.safeArea}>
+    <SafeAreaView style={styles.safeArea} edges={['top', 'left', 'right']}>
       <View style={styles.container}>
         {/* Top Header & Search Section */}
         <View style={styles.topHeaderContainer}>

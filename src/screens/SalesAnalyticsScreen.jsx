@@ -537,7 +537,7 @@ const styles = StyleSheet.create({
     color: colors.textInverse,
   },
   heroCard: {
-    backgroundColor: '#054A33',
+    backgroundColor: '#026e4aff',
     borderRadius: radii.xxl,
     padding: spacing.xl,
     marginBottom: spacing.lg,
